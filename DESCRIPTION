@@ -1,0 +1,18 @@
+Package: frailtynew3
+Type: Package
+Title: Frailty Models via Hierarchical Likelihood
+Version: 3.0.0
+Date: 2026-11-27
+Authors@R: c(
+    person(given = c("Il", "Do"), family = "Ha", role = "aut"),
+    person(given = "Maengseok", family = "Noh", role = c("aut", "cre"), email = "msnoh@pknu.ac.kr"),
+    person(given = "Jiwoong", family = "Kim", role = "aut"),
+    person(given = "Youngjo", family = "Lee", role = "aut"))
+Description: Implements hierarchical-likelihood estimation procedures for survival frailty models, including Cox proportional-hazards frailty models (Gamma, log-normal, and AR(1)), cause-specific and subhazard competing-risk frailty models, multilevel accelerated failure time (AFT) models, joint longitudinal-survival models, and penalized variable selection.
+Depends: R (>= 4.3.0), methods, Matrix, survival, cmprsk
+LinkingTo: RcppEigen
+License: GPL (>= 2)
+NeedsCompilation: yes
+SystemRequirements: C++17 compiler, BLAS, LAPACK (OpenMP optional)
+URL: https://github.com/guidetuanhp/frailtynew3
+BugReports: https://github.com/guidetuanhp/frailtynew3/issues

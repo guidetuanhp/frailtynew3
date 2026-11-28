@@ -1,0 +1,5 @@
+^\.clang-format$
+^\.gitattributes$
+^\.github$
+^README\.md$
+^cran-comments\.md$
