@@ -516,10 +516,13 @@ bool cr_project_unstr_pd(int m_s, double *Sigma, double min_floor) {
             }
         }
     }
+    double trace_abs = 0.0;
+    for (int c = 0; c < m_s; ++c) trace_abs += std::abs(Sigma[c + static_cast<std::size_t>(m_s) * c]);
+    const double eff_floor = min_floor + 4.0 * DBL_EPSILON * std::max(trace_abs, min_floor);
     double lam_chk = 0.0;
     if (!cr_sigma_min_eig(m_s, Sigma, lam_chk)) return false;
-    if (lam_chk < min_floor) {
-        const double nudge = (min_floor - lam_chk) + 1e-14 * min_floor;
+    if (lam_chk < eff_floor) {
+        const double nudge = (eff_floor - lam_chk) + 4.0 * DBL_EPSILON * std::max(trace_abs, min_floor);
         for (int c = 0; c < m_s; ++c) {
             Sigma[c + static_cast<std::size_t>(m_s) * c] += nudge;
         }
@@ -597,8 +600,11 @@ bool cr_project_exch_pd(int m_s, double *Sigma, double min_floor) {
                 if (r != c) Sigma[r + static_cast<std::size_t>(m_s) * c] = rho_fin;
             }
         }
-        if (cr_sigma_min_eig(m_s, Sigma, lam_chk) && lam_chk < min_floor) {
-            const double nudge = (min_floor - lam_chk) + 1e-14 * min_floor;
+        double trace_abs = 0.0;
+        for (int c = 0; c < m_s; ++c) trace_abs += std::abs(Sigma[c + static_cast<std::size_t>(m_s) * c]);
+        const double eff_floor = min_floor + 4.0 * DBL_EPSILON * std::max(trace_abs, min_floor);
+        if (cr_sigma_min_eig(m_s, Sigma, lam_chk) && lam_chk < eff_floor) {
+            const double nudge = (eff_floor - lam_chk) + 4.0 * DBL_EPSILON * std::max(trace_abs, min_floor);
             for (int c = 0; c < m_s; ++c) Sigma[c + static_cast<std::size_t>(m_s) * c] += nudge;
         }
     }
@@ -638,10 +644,13 @@ bool cr_project_unstr_box(int m_s, double *Sigma, double min_floor, double max_c
             }
         }
     }
+    double trace_abs = 0.0;
+    for (int c = 0; c < m_s; ++c) trace_abs += std::abs(Sigma[c + static_cast<std::size_t>(m_s) * c]);
+    const double eff_floor = min_floor + 4.0 * DBL_EPSILON * std::max(trace_abs, min_floor);
     double lam_chk = 0.0;
     if (!cr_sigma_min_eig(m_s, Sigma, lam_chk)) return false;
-    if (lam_chk < min_floor) {
-        const double nudge = (min_floor - lam_chk) + 1e-14 * min_floor;
+    if (lam_chk < eff_floor) {
+        const double nudge = (eff_floor - lam_chk) + 4.0 * DBL_EPSILON * std::max(trace_abs, min_floor);
         for (int c = 0; c < m_s; ++c) Sigma[c + static_cast<std::size_t>(m_s) * c] += nudge;
     }
     return true;
@@ -710,8 +719,11 @@ bool cr_project_exch_box(int m_s, double *Sigma, double min_floor, double max_ce
                 if (r != c) Sigma[r + static_cast<std::size_t>(m_s) * c] = rho_fin;
             }
         }
-        if (cr_sigma_min_eig(m_s, Sigma, ev_chk[0]) && ev_chk[0] < min_floor) {
-            const double nudge = (min_floor - ev_chk[0]) + 1e-14 * min_floor;
+        double trace_abs = 0.0;
+        for (int c = 0; c < m_s; ++c) trace_abs += std::abs(Sigma[c + static_cast<std::size_t>(m_s) * c]);
+        const double eff_floor = min_floor + 4.0 * DBL_EPSILON * std::max(trace_abs, min_floor);
+        if (cr_sigma_min_eig(m_s, Sigma, ev_chk[0]) && ev_chk[0] < eff_floor) {
+            const double nudge = (eff_floor - ev_chk[0]) + 4.0 * DBL_EPSILON * std::max(trace_abs, min_floor);
             for (int c = 0; c < m_s; ++c) Sigma[c + static_cast<std::size_t>(m_s) * c] += nudge;
         }
     }
