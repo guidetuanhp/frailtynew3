@@ -3011,9 +3011,9 @@ void cr_gram_sweep_blocks(
     for (int i = 0; i < N; ++i) G_zz_out(group[i], group[i]) += w[i] * b[i];
 
     constexpr int kPan = 64;
-    if (n >= 128 && nth > 1) {
+    if (n >= 128) {
         const int n_pan = (n + kPan - 1) / kPan;
-        FHL_OMP_FOR(num_threads(nth) schedule(static))
+        FHL_OMP_FOR(num_threads(nth) schedule(static) if (nth > 1))
         for (int pan = 0; pan < n_pan; ++pan) {
             const int j0 = pan * kPan;
             const int len = std::min(kPan, n - j0);
@@ -3046,9 +3046,9 @@ void cr_gram_sweep_zz_only(
     for (int i = 0; i < N; ++i) G_zz_out(group[i], group[i]) += w[i] * b[i];
 
     constexpr int kPan = 64;
-    if (n >= 128 && nth > 1) {
+    if (n >= 128) {
         const int n_pan = (n + kPan - 1) / kPan;
-        FHL_OMP_FOR(num_threads(nth) schedule(static))
+        FHL_OMP_FOR(num_threads(nth) schedule(static) if (nth > 1))
         for (int pan = 0; pan < n_pan; ++pan) {
             const int j0 = pan * kPan;
             const int len = std::min(kPan, n - j0);
@@ -3597,9 +3597,9 @@ struct CRWorkspace {
                         }
                         auto sblk = sbuf.block(z_off, z_off, n, n);
                         constexpr int kPan = 64;
-                        if (n >= 128 && nth > 1) {
+                        if (n >= 128) {
                             const int n_pan = (n + kPan - 1) / kPan;
-                            FHL_OMP_FOR(num_threads(nth) schedule(static))
+                            FHL_OMP_FOR(num_threads(nth) schedule(static) if (nth > 1))
                             for (int pan = 0; pan < n_pan; ++pan) {
                                 const int j0 = pan * kPan;
                                 const int len = std::min(kPan, n - j0);

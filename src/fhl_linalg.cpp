@@ -3799,9 +3799,9 @@ void SchurSolver::symm_left(int r, const double *A, const double *B, double *C, 
     Eigen::Map<Eigen::MatrixXd> C_mat(C, r, r);
 
     constexpr int B_COL = 64;
-    if (r >= 128 && nth > 1) {
+    if (r >= 128) {
         const int n_panels = (r + B_COL - 1) / B_COL;
-        FHL_OMP_FOR(num_threads(nth) schedule(static))
+        FHL_OMP_FOR(num_threads(nth) schedule(static) if (nth > 1))
         for (int pan = 0; pan < n_panels; ++pan) {
             const int j0 = pan * B_COL;
             const int len = std::min(B_COL, r - j0);
