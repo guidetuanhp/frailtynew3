@@ -82,6 +82,8 @@ random effects: h-likelihood approach (Chapter 6). Springer.
 \examples{
 data(test, package = "frailtynew3")
 n_t <- length(unique(test$id))
+
+# Cause-specific competing-risk frailty model (Types 1 & 2 jointly)
 inits_t <- list(
   beta = matrix(0, 2, 2),
   theta = matrix(0.5, 1, 1),
@@ -89,4 +91,13 @@ inits_t <- list(
 )
 fit_cr <- hlike.frailty(CmpRsk(time, status) ~ x1 + x2 + cluster(id),
   data = test, inits = inits_t, order = 1, frailty.cov = "none", MAX.ITER = 20)
+
+# Subhazard frailty models for Type 1 (failcode = 1) and Type 2 (failcode = 2)
+inits_sh <- list(beta = c(0, 0), theta = 0.05, v = rep(0, n_t))
+fit_sh1 <- hlike.frailty(CmpRsk(time, status) ~ x1 + x2 + cluster(id),
+  data = test, inits = inits_sh, order = 1, frailty.cov = "none",
+  subHazard = TRUE, failcode = 1, MAX.ITER = 50)
+fit_sh2 <- hlike.frailty(CmpRsk(time, status) ~ x1 + x2 + cluster(id),
+  data = test, inits = inits_sh, order = 1, frailty.cov = "none",
+  subHazard = TRUE, failcode = 2, MAX.ITER = 50)
 }

@@ -29,3 +29,29 @@ fit <- frailtyHL(
 )
 summary(fit)
 ```
+
+### Subhazard Competing-Risks Frailty Models (`failcode = 1` / `failcode = 2`)
+
+For Fine-Gray subdistribution hazard frailty models (`subHazard = TRUE`), specify
+`failcode = 1` (default) for Type 1 or `failcode = 2` (or `subHazard = 2`) for
+Type 2 directly without manual status recoding:
+
+```r
+data(test, package = "frailtynew3")
+q <- length(unique(test$id))
+inits_sh <- list(beta = c(0, 0), theta = 0.05, v = rep(0, q))
+
+# Subhazard Frailty (Type 1)
+SHFM1 <- hlike.frailty(
+  CmpRsk(time, status) ~ x1 + x2 + cluster(id),
+  data = test, inits = inits_sh,
+  order = 1, frailty.cov = "none", subHazard = TRUE, failcode = 1, MAX.ITER = 300
+)
+
+# Subhazard Frailty (Type 2 -- outputs Type = 2 directly)
+SHFM2 <- hlike.frailty(
+  CmpRsk(time, status) ~ x1 + x2 + cluster(id),
+  data = test, inits = inits_sh,
+  order = 1, frailty.cov = "none", subHazard = TRUE, failcode = 2, MAX.ITER = 500
+)
+```
