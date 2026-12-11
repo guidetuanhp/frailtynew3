@@ -21,7 +21,7 @@ CmpRsk <- function(time, index) {
 
 hlike.frailty <- function(
   formula, data, inits, order = 1, frailty.cov = "none",
-  subHazard = FALSE, alpha = .05, MAX.ITER = 100, TOL = 1E-6,
+  subHazard = FALSE, failcode = 1, alpha = .05, MAX.ITER = 100, TOL = 1E-6,
   ipcw.left = FALSE, exact.deriv = getOption("frailtyHL.exact.deriv", FALSE)
 ) {
   if (missing(formula) || !inherits(formula, "formula") || length(formula) < 3L) {
@@ -41,6 +41,34 @@ hlike.frailty <- function(
   }
   if (!is.logical(exact.deriv) || length(exact.deriv) != 1L || is.na(exact.deriv)) {
     stop("'exact.deriv' must be TRUE or FALSE")
+  }
+  if (!is.numeric(failcode) || length(failcode) != 1L || is.na(failcode) ||
+      !is.finite(failcode) || failcode < 1 || failcode != floor(failcode)) {
+    stop("'failcode' must be a positive integer")
+  }
+  failcode_int <- as.integer(failcode)
+  failcode_missing <- missing(failcode)
+  if (is.logical(subHazard) && length(subHazard) == 1L && !is.na(subHazard)) {
+    is_subhazard <- subHazard
+    sh_event <- failcode_int
+  } else if (is.numeric(subHazard) && length(subHazard) == 1L && !is.na(subHazard) &&
+             is.finite(subHazard) && subHazard >= 0 && subHazard == floor(subHazard)) {
+    sh_int <- as.integer(subHazard)
+    if (sh_int == 0L) {
+      is_subhazard <- FALSE
+      sh_event <- 1L
+    } else {
+      is_subhazard <- TRUE
+      if (!failcode_missing && failcode_int != sh_int) {
+        stop("Conflicting 'subHazard' and 'failcode' event types")
+      }
+      sh_event <- sh_int
+    }
+  } else {
+    stop("'subHazard' must be TRUE, FALSE, or a positive integer event code")
+  }
+  if (!is_subhazard && !failcode_missing && failcode_int != 1L) {
+    stop("'failcode' is only applicable when 'subHazard = TRUE'")
   }
   fhl_check_no_special_calls(formula, specials = "strata", fn_name = "hlike.frailty()")
   mf <- model.frame(formula, data)
@@ -108,7 +136,10 @@ hlike.frailty <- function(
   }
 
   if (m == 1 && frailty.cov != "none") stop("Invalid frailty.cov argument")
-  if (subHazard && frailty.cov != "none") stop("Invalid frailty.cov argument")
+  if (is_subhazard && frailty.cov != "none") stop("Invalid frailty.cov argument")
+  if (is_subhazard && sh_event > m) {
+    stop(sprintf("Event type %d exceeds maximum competing event cause %d", sh_event, m))
+  }
   s <- switch(frailty.cov,
     none = 1L,
     independent = m,
@@ -119,8 +150,14 @@ hlike.frailty <- function(
   if (order == 2 && frailty.cov != "none") {
     stop("order = 2 is only supported when frailty.cov = 'none'")
   }
-  if (subHazard) {
+  if (is_subhazard) {
+    if (sh_event != 1L) {
+      index_s <- ifelse(index_s == sh_event, 1L, ifelse(index_s == 0L, 0L, 2L))
+    }
     m <- 1L
+    type_codes <- sh_event
+  } else {
+    type_codes <- seq_len(m)
   }
   if (!all(c("beta", "theta", "v") %in% names(inits))) stop("Invalid initial values")
   if (any(!is.finite(as.double(inits$beta))) || any(!is.finite(as.double(inits$theta))) ||
@@ -173,7 +210,7 @@ hlike.frailty <- function(
     y, d,
     beta_init_mat, theta_init_mat, v_init_mat,
     as.integer(order), as.integer(cov_type_int),
-    as.integer(isTRUE(subHazard)),
+    as.integer(is_subhazard),
     as.integer(MAX.ITER), as.double(TOL),
     as.integer(isTRUE(ipcw.left)),
     as.integer(isTRUE(exact.deriv)),
@@ -207,7 +244,7 @@ hlike.frailty <- function(
   lower.beta <- c(beta_est) - qnorm(1 - alpha / 2) * beta.SE
   upper.beta <- c(beta_est) + qnorm(1 - alpha / 2) * beta.SE
   beta.CI <- data.frame(
-    rep(seq_len(m), each = p), rep(colnames(X), times = m),
+    rep(type_codes, each = p), rep(colnames(X), times = m),
     c(beta_est), beta.SE, lower.beta, upper.beta
   )
   colnames(beta.CI) <- c(
@@ -225,7 +262,7 @@ hlike.frailty <- function(
     Estimate = theta_est[lower.tri(theta_est, diag = TRUE)]
   )
 
-  if (isTRUE(subHazard)) {
+  if (is_subhazard) {
     null_fit <- .Call(
       "fhl_fit_subhazard_null",
       X, as.double(time_s), as.integer(index_s),
@@ -268,7 +305,7 @@ hlike.frailty <- function(
   out <- list(
     beta = beta.CI, theta = theta.Est, v = v.out, theta.pvalue = theta.pvalue,
     lambda.0 = lapply(seq_len(m), function(k) {
-      matrix(lambda.0[[k]], dimnames = list(Time = y[[k]], Type = k))
+      matrix(lambda.0[[k]], dimnames = list(Time = y[[k]], Type = type_codes[k]))
     }),
     time = y, h1 = h.1, hp = h.p, Ahp = A.h.p, s_bv = s.b.v, Fh = F.h,
     loglik.noFrailty = loglik.noFrailty, rAIC = rAIC,

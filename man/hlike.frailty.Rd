@@ -8,7 +8,7 @@ models under univariate or multivariate normal random-effect distributions.
 }
 \usage{
 hlike.frailty(formula, data, inits, order = 1, frailty.cov = "none",
-  subHazard = FALSE, alpha = 0.05, MAX.ITER = 100, TOL = 1e-06,
+  subHazard = FALSE, failcode = 1, alpha = 0.05, MAX.ITER = 100, TOL = 1e-06,
   ipcw.left = FALSE,
   exact.deriv = getOption("frailtyHL.exact.deriv", FALSE))
 }
@@ -21,7 +21,14 @@ side specifies predictors plus a \code{cluster()} term.}
 (second-order; supported when \code{frailty.cov = "none"}).}
   \item{frailty.cov}{Covariance structure for the frailty distribution: \code{"none"}
 (univariate normal), \code{"independent"}, \code{"exchangeable"}, or \code{"unstructured"}.}
-  \item{subHazard}{Logical; if \code{TRUE}, fits the Fine-Gray subdistribution hazard frailty model.}
+  \item{subHazard}{Logical or integer; if \code{TRUE} (or a positive integer event code
+such as \code{subHazard = 2}), fits the Fine-Gray subdistribution hazard frailty model.
+When a positive integer is supplied, it selects that competing event cause directly
+(\code{0} is treated as \code{FALSE}).}
+  \item{failcode}{Positive integer specifying the event type of interest when
+\code{subHazard = TRUE} (default \code{1}, matching \code{cmprsk::crr}). For example,
+setting \code{failcode = 2} fits the subdistribution hazard frailty model for event
+type \code{2} without manual status recoding and labels the output \code{Type} as \code{2}.}
   \item{alpha}{Significance level for \eqn{100(1 - \alpha)\%} confidence intervals.}
   \item{MAX.ITER}{Maximum number of iterations.}
   \item{TOL}{Convergence tolerance.}

@@ -2,6 +2,12 @@
 
 ## Infrastructure and API updates
 
+* Added `failcode = 1` (and integer `subHazard` event selection, e.g.,
+  `subHazard = TRUE, failcode = 2` or `subHazard = 2`) to `hlike.frailty()` so
+  Fine-Gray subdistribution hazard frailty models can be fitted directly for any
+  competing event cause `k in 1..m` without manual status recoding, while
+  displaying the selected event type `k` (e.g., `Type = 2`) in `beta` and
+  `lambda.0` outputs.
 * Migrated build configuration to C++17 (`Depends: R (>= 4.3.0)`,
   `LinkingTo: RcppEigen`) over a pure `.Call` ABI (`<R.h>`, `<Rinternals.h>`,
   no runtime `Imports: Rcpp`, and safe non-OpenMP fallback).

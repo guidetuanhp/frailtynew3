@@ -152,6 +152,31 @@ stopifnot(
 )
 assert_err_pat(hlike.frailty(CmpRsk(time, status) ~ x1 + cluster(id), df_tie, inits_tie, subHazard = TRUE, ipcw.left = NA), "ipcw\\.left")
 
+# 3b. Subhazard failcode / integer subHazard Type 2 parity & validation
+df_tie$status_2 <- ifelse(df_tie$status == 2L, 1L, 2L * df_tie$status)
+invisible(capture.output({
+  sh2_manual <- hlike.frailty(CmpRsk(time, status_2) ~ x1 + x2 + cluster(id), data = df_tie, inits = inits_tie, subHazard = TRUE, MAX.ITER = 30)
+  sh2_fc <- hlike.frailty(CmpRsk(time, status) ~ x1 + x2 + cluster(id), data = df_tie, inits = inits_tie, subHazard = TRUE, failcode = 2, MAX.ITER = 30)
+  sh2_int <- hlike.frailty(CmpRsk(time, status) ~ x1 + x2 + cluster(id), data = df_tie, inits = inits_tie, subHazard = 2, MAX.ITER = 30)
+}))
+stopifnot(
+  all(sh2_fc$beta$Type == 2L),
+  all(sh2_int$beta$Type == 2L),
+  identical(colnames(sh2_fc$lambda.0[[1L]]), "2"),
+  identical(colnames(sh2_int$lambda.0[[1L]]), "2"),
+  identical(as.character(sh2_fc$theta$Var.Comp), "Sigma.11"),
+  identical(sh2_fc$beta$Estimate, sh2_manual$beta$Estimate),
+  identical(sh2_fc$beta$SE, sh2_manual$beta$SE),
+  identical(sh2_fc$theta$Estimate, sh2_manual$theta$Estimate),
+  identical(sh2_fc$theta.pvalue, sh2_manual$theta.pvalue),
+  identical(sh2_int$beta, sh2_fc$beta),
+  identical(sh2_int$theta, sh2_fc$theta)
+)
+assert_err_pat(hlike.frailty(CmpRsk(time, status) ~ x1 + x2 + cluster(id), df_tie, inits_tie, subHazard = TRUE, failcode = 3), "exceeds maximum competing event cause")
+assert_err_pat(hlike.frailty(CmpRsk(time, status) ~ x1 + x2 + cluster(id), df_tie, inits_tie, subHazard = TRUE, failcode = 0), "failcode")
+assert_err_pat(hlike.frailty(CmpRsk(time, status) ~ x1 + x2 + cluster(id), df_tie, inits_tie, subHazard = 2, failcode = 1), "Conflicting")
+assert_err_pat(hlike.frailty(CmpRsk(time, status) ~ x1 + x2 + cluster(id), df_tie, list(beta = matrix(0, 2, 2), theta = matrix(0.2, 1, 1), v = matrix(0, 10, 1)), subHazard = FALSE, failcode = 2), "failcode")
+
 # 4. ISS-M25-012: frailty.vs overflow-safe 2-RE SPD check and rounding SPD preservation
 frailtynew3:::fhl_vs_check_2re_corr(c(1e155, 1e155, 0), list(c("1", "2"), c("1", "2")))
 frailtynew3:::fhl_vs_check_2re_corr(c(1e155, 1e155, 0.5e155), list(c("1", "2"), c("1", "2")))
