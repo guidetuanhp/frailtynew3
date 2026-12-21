@@ -21,8 +21,8 @@ frailtyHL(formula, data, weights, subset, na.action, RandDist = "Normal",
 }
 \arguments{
   \item{formula}{A formula object, with the \code{Surv} response on the left of a \code{~}
-operator, and the fixed and random-effect terms on the right, e.g.,
-\code{Surv(time, status) ~ x + (1 | id)}.}
+operator, and the fixed, optional \code{strata()}, and random-effect terms on the right, e.g.,
+\code{Surv(time, status) ~ x + (1 | id)} or \code{Surv(time, status) ~ x + strata(group) + (1 | id)}.}
   \item{data}{Data frame containing the variables named in \code{formula}.}
   \item{weights}{Vector of case weights (ignored with a warning by the Cox frailty engine).}
   \item{subset}{Expression indicating which subset of rows of \code{data} should be used.}
@@ -56,6 +56,13 @@ Left-truncated counting-process formulas \code{Surv(entry, exit, status)} use th
 half-open risk-set interval \code{(entry, exit]} (\eqn{a_{ij} < t_k \le y_{ij}}),
 matching \code{survival::coxph} (monograph Section 4.6 erratum \code{ISS-M26-E01}).
 
+Stratified baseline hazards are supported via \code{strata()} in \code{formula}
+(e.g., \code{Surv(time, status) ~ x + strata(s) + (1 | id)}), fitting
+\eqn{\lambda_s(t \mid x, v) = \lambda_{0s}(t) \exp(x'\beta + z'v)} with a
+distinct baseline hazard \eqn{\lambda_{0s}(t)} per stratum and shared fixed
+effects \eqn{\beta} and frailty \eqn{v} across \code{"Normal"}, \code{"Gamma"},
+and \code{"AR1"} frailty distributions.
+
 For \code{RandDist = "Normal"}, \code{RandCoef} dispersion standard errors are
 computed using the fixed-\eqn{\beta} curvature \eqn{H_{22}} convention of Ha, Jeong
 and Lee (2017, Eq. 5.15; \code{ISS-M21-007}); for \code{RandDist = "AR1"},
@@ -83,6 +90,8 @@ diagnostic warning is emitted recommending \code{dord = 1} (\code{ISS-M3-007}).
 \item{Hinv}{Inverse h-likelihood Hessian matrix at convergence.}
 \item{p}{Number of fixed-effect parameters.}
 \item{q}{Vector of random-effect dimensions.}
+\item{nstrata}{Number of strata (present when \code{strata()} is specified in \code{formula}).}
+\item{strata_levels}{Character vector of stratum levels (present when \code{strata()} is specified).}
 \item{u_h}{Predicted frailty values \eqn{\exp(v_h)} (for \code{RandDist = "Gamma"}).}
 \item{Hinv_u}{Frailty-scale inverse Hessian matrix (for \code{RandDist = "Gamma"}).}
 

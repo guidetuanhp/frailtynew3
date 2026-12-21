@@ -106,6 +106,10 @@ summary.frailtyHL <- function(object, ...) {
   }
   ans$FixCoef <- object$FixCoef
   ans$RandCoef <- object$RandCoef
+  if (!is.null(object$nstrata) && object$nstrata > 1L) {
+    ans$nstrata <- object$nstrata
+    ans$strata_levels <- object$strata_levels
+  }
   ans$likelihood <- object$likelihood
   ans$iter <- object$iter
   ans$convergence <- object$convergence
@@ -120,6 +124,9 @@ print.frailtyHL <- function(x, ...) {
     cat("Formula: ", paste(deparse(x$formula), collapse = " "), "\n", sep = "")
   }
   if (!is.null(x$Method)) cat("Method : ", x$Method, "\n", sep = "")
+  if (!is.null(x$nstrata) && x$nstrata > 1L) {
+    cat("Strata : ", as.integer(x$nstrata), " (", paste(x$strata_levels, collapse = ", "), ")\n", sep = "")
+  }
   if (!is.null(x$iter) && !is.null(x$convergence)) {
     cat("Iterations: ", as.integer(x$iter), " (", as.character(x$convergence), ")\n", sep = "")
   }
@@ -227,13 +234,15 @@ fhl_prepare_cox_data <- function(mc, formula, caller_env, varinit) {
   if (indx[1L] == 0L) {
     stop("A formula argument is required")
   }
-  fhl_check_no_special_calls(formula, specials = c("strata", "cluster"), fn_name = "frailtyHL()")
-  fr <- FrailtyFrames(mc, formula, contrasts = NULL, eval_env = caller_env)
-  mt_sp <- terms(subbars(formula), specials = c("strata", "cluster"), data = fr$mf)
+  fhl_check_no_special_calls(formula, specials = "cluster", fn_name = "frailtyHL()")
+  formula_norm <- fhl_normalize_strata_calls(formula)
+  fr <- FrailtyFrames(mc, formula_norm, contrasts = NULL, eval_env = caller_env, allow_strata = TRUE)
+  mt_sp <- terms(subbars(formula_norm), specials = "cluster", data = fr$mf)
   sp <- attr(mt_sp, "specials")
-  if (!is.null(sp$strata) || !is.null(sp$cluster)) {
-    stop("'strata()' and 'cluster()' terms are not supported in frailtyHL(); use '(1 | group)' for random effects.")
+  if (!is.null(sp$cluster)) {
+    stop("'cluster()' terms are not supported in frailtyHL(); use '(1 | group)' for random effects.")
   }
+  strata_vec <- fr$strata
   Y <- fr$Y
   if (length(fr$off) > 0L) {
     stop("'offset()' terms are not supported in frailtyHL")
@@ -243,7 +252,7 @@ fhl_prepare_cox_data <- function(mc, formula, caller_env, varinit) {
   }
   has_icpt <- length(fr$fixef) > 0L && identical(names(fr$fixef)[1L], "(Intercept)")
   namesX <- if (has_icpt) names(fr$fixef)[-1L] else names(fr$fixef)
-  FL <- HGLMFactorList(formula, fr, 0L, 0L, sparse = TRUE, group_fast = TRUE)
+  FL <- HGLMFactorList(formula_norm, fr, 0L, 0L, sparse = TRUE, group_fast = TRUE)
   namesRE <- FL$namesRE
   nc_y <- ncol(Y)
   if (is.null(nc_y) || !(nc_y %in% c(2L, 3L))) {
@@ -255,7 +264,7 @@ fhl_prepare_cox_data <- function(mc, formula, caller_env, varinit) {
   L0 <- if (leftT == 0L) matrix(0, n_y, 1L) else matrix(Y[, 1L], n_y, 1L)
   x <- if (has_icpt) fr$X[, -1L, drop = FALSE] else fr$X
   fr <- NULL
-  fhl_check_cox_design_rank(x, fn_name = "frailtyHL")
+  fhl_check_cox_design_rank(x, fn_name = "frailtyHL", strata = strata_vec)
   z <- FL$Design
   FL <- NULL
   n <- nrow(x)
@@ -269,7 +278,7 @@ fhl_prepare_cox_data <- function(mc, formula, caller_env, varinit) {
   del[, 1L] <- censor <- Y[, if (leftT == 0L) 2L else 3L]
   fhl_validate_surv_data(y, censor, x, L0, fn_name = "frailtyHL", z = z)
   ar1_seq <- seq_len(n)
-  res1 <- fhl_make_data(y, x, del, z, L0)
+  res1 <- fhl_make_data(y, x, del, z, L0, strata = strata_vec)
   o_sort <- attr(res1, "sort_order")
   if (!is.null(o_sort)) {
     ar1_seq <- ar1_seq[o_sort]
@@ -292,11 +301,11 @@ fhl_prepare_cox_data <- function(mc, formula, caller_env, varinit) {
     n = n, p = p, q = q, nrand = nrand,
     x = x, z = z, y = y, del = del, Mi = Mi, idx2 = idx2, t2 = t2, di = di,
     beta_h = beta_h, v_h = v_h, alpha_h = alpha_h, ar1_seq = ar1_seq,
-    namesX = namesX, namesRE = namesRE, censor = censor
+    namesX = namesX, namesRE = namesRE, censor = censor, strata = strata_vec
   )
 }
 
-fhl_print_model_header <- function(varfixed, alpha_init, RandDist, censor, n, formula, mord, dord) {
+fhl_print_model_header <- function(varfixed, alpha_init, RandDist, censor, n, formula, mord, dord, strata = NULL) {
   result <- list(0)
   names(result)[1] <- "Model"
   if (isTRUE(varfixed) && all(abs(alpha_init) <= 0)) {
@@ -321,6 +330,10 @@ fhl_print_model_header <- function(varfixed, alpha_init, RandDist, censor, n, fo
   print(n)
   print("Number of event : ")
   print(nevent)
+  if (!is.null(strata) && nlevels(strata) > 1L) {
+    print("Number of strata : ")
+    print(nlevels(strata))
+  }
   print("Model for conditional hazard : ")
   result$formula <- formula
   print(formula)
@@ -384,7 +397,8 @@ fhl_format_cox_result <- function(
   }
 
   result <- fhl_print_model_header(
-    varfixed, prep$alpha_h, RandDist, prep$censor, prep$n, formula, mord, dord
+    varfixed, prep$alpha_h, RandDist, prep$censor, prep$n, formula, mord, dord,
+    strata = prep$strata
   )
   z_beta <- beta_h / se_beta
   pval <- 2 * pnorm(abs(z_beta), lower.tail = FALSE)
@@ -483,6 +497,10 @@ fhl_format_cox_result <- function(
   result$Hinv <- Hinv
   result$p <- prep$p
   result$q <- prep$q
+  if (!is.null(prep$strata)) {
+    result$nstrata <- nlevels(prep$strata)
+    result$strata_levels <- levels(prep$strata)
+  }
   if (RandDist == "Gamma") {
     result$u_h <- u_h
     result$Hinv_u <- Hinv_u

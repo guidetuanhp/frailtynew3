@@ -4,7 +4,7 @@
 FrailtyFrames <-
   function(
     mc, formula, contrasts, vnms = character(0),
-    y, eval_env = NULL
+    y, eval_env = NULL, allow_strata = FALSE
   ) {
     if (missing(contrasts) || is.function(contrasts))
       contrasts <- NULL
@@ -39,13 +39,30 @@ FrailtyFrames <-
       if (!is.null(nm))
         names(Y) <- nm
     }
+    sp_arg <- if (isTRUE(allow_strata)) "strata" else NULL
     mt <- if ("." %in% all.vars(fixed.form)) {
       resp_idx <- attr(attr(mf, "terms"), "response")
       drop_cols <- unique(c(if (!is.null(resp_idx) && resp_idx > 0L) resp_idx, grep("^\\(", names(mf))))
       mf_rhs <- if (length(drop_cols)) mf[, -drop_cols, drop = FALSE] else mf
-      terms(fixed.form, data = mf_rhs)
+      terms(fixed.form, specials = sp_arg, data = mf_rhs)
     } else {
-      terms(fixed.form)
+      terms(fixed.form, specials = sp_arg)
+    }
+    strata_vec <- NULL
+    if (isTRUE(allow_strata) && !is.null(attr(mt, "specials")$strata)) {
+      unt <- survival::untangle.specials(mt, "strata", 1L)
+      if (length(unt$vars) == 1L) {
+        strata_vec <- mf[[unt$vars]]
+      } else {
+        strata_vec <- survival::strata(mf[, unt$vars, drop = FALSE], shortlabel = TRUE)
+      }
+      if (anyNA(strata_vec)) {
+        stop("Missing or non-finite values in strata() are not allowed")
+      }
+      strata_vec <- droplevels(as.factor(strata_vec))
+      if (length(unt$terms) > 0L) {
+        mt <- mt[-unt$terms]
+      }
     }
     X <- if (!is.empty.model(mt))
       model.matrix(mt, mf, contrasts)
@@ -70,7 +87,7 @@ FrailtyFrames <-
     attr(mf, "terms") <- mt
     list(
       Y = Y, X = X, wts = as.double(wts), off = as.double(off),
-      mf = mf, fixef = fixef
+      mf = mf, fixef = fixef, strata = strata_vec
     )
   }
 
@@ -96,7 +113,7 @@ fhl_build_risk_set <-
     )
   }
 
-fhl_check_cox_design_rank <- function(x, fn_name = "frailtyHL") {
+fhl_check_cox_design_rank <- function(x, fn_name = "frailtyHL", strata = NULL) {
   p <- ncol(x)
   if (is.null(p) || p == 0L) {
     return(invisible(TRUE))
@@ -111,22 +128,40 @@ fhl_check_cox_design_rank <- function(x, fn_name = "frailtyHL") {
   if (any(!is.finite(x))) {
     stop(sprintf("Non-finite values (NA/NaN/Inf) are not allowed in %s inputs", fn_name))
   }
-  cm <- colMeans(x)
-  xc <- x - rep(cm, each = n)
+  is_stratified <- !is.null(strata) && nlevels(strata) >= 2L
+  if (is_stratified) {
+    s_int <- as.integer(strata)
+    xc <- x
+    for (s in seq_len(nlevels(strata))) {
+      idx_s <- which(s_int == s)
+      ns <- length(idx_s)
+      if (ns == 1L) {
+        xc[idx_s, ] <- 0
+      } else if (ns > 1L) {
+        cm_s <- colMeans(x[idx_s, , drop = FALSE])
+        xc[idx_s, ] <- x[idx_s, , drop = FALSE] - rep(cm_s, each = ns)
+      }
+    }
+    err_msg <- sprintf(
+      "Fixed-effect design is rank deficient or collinear with strata/intercept; the stratified Cox baseline hazards absorb stratum-constant predictors in %s",
+      fn_name
+    )
+  } else {
+    cm <- colMeans(x)
+    xc <- x - rep(cm, each = n)
+    err_msg <- sprintf(
+      "Fixed-effect design is rank deficient or spans the intercept; the Cox baseline hazard absorbs the intercept in %s",
+      fn_name
+    )
+  }
   col_norms_raw <- sqrt(colSums(x * x))
   norms <- sqrt(colSums(xc * xc))
   if (any(norms <= 0) || any(norms <= 100 * .Machine$double.eps * col_norms_raw)) {
-    stop(sprintf(
-      "Fixed-effect design is rank deficient or spans the intercept; the Cox baseline hazard absorbs the intercept in %s",
-      fn_name
-    ))
+    stop(err_msg)
   }
   xc_scaled <- xc / rep(norms, each = n)
   if (qr(xc_scaled)$rank < p) {
-    stop(sprintf(
-      "Fixed-effect design is rank deficient or spans the intercept; the Cox baseline hazard absorbs the intercept in %s",
-      fn_name
-    ))
+    stop(err_msg)
   }
   invisible(TRUE)
 }
@@ -232,7 +267,7 @@ fhl_validate_surv_data <-
   }
 
 fhl_make_data <-
-  function(y, x, del, z, L0 = NULL) {
+  function(y, x, del, z, L0 = NULL, strata = NULL) {
     if (is.null(L0))
       L0 <- y - y
     o <- NULL
@@ -242,6 +277,9 @@ fhl_make_data <-
       x <- x[o, , drop = FALSE]
       del <- del[o, , drop = FALSE]
       L0 <- L0[o, , drop = FALSE]
+      if (!is.null(strata)) {
+        strata <- strata[o]
+      }
       z <- lapply(z, function(a) {
         grp <- attr(a, "fhl_group")
         if (!is.null(grp)) {
@@ -251,6 +289,58 @@ fhl_make_data <-
           a[o, , drop = FALSE]
         }
       })
+    }
+    if (!is.null(strata) && nlevels(strata) >= 2L) {
+      s_int <- as.integer(strata)
+      n_strata <- nlevels(strata)
+      n_obs <- nrow(y)
+      lo <- integer(n_obs)
+      hi <- integer(n_obs)
+      event_list <- vector("list", n_strata)
+      di_list <- vector("list", n_strata)
+      zero_ev_strata <- character(0)
+      off <- 0L
+      for (s in seq_len(n_strata)) {
+        idx_s <- which(s_int == s)
+        ev_s <- y[idx_s, 1L][del[idx_s, 1L] == 1]
+        event_s <- sort(unique(ev_s[ev_s != 0]))
+        m_s <- length(event_s)
+        if (m_s == 0L) {
+          lo[idx_s] <- off
+          hi[idx_s] <- off
+          event_list[[s]] <- numeric(0)
+          di_list[[s]] <- integer(0)
+          zero_ev_strata <- c(zero_ev_strata, levels(strata)[s])
+        } else {
+          lo[idx_s] <- off + as.integer(findInterval(L0[idx_s, 1L], event_s))
+          hi[idx_s] <- off + as.integer(findInterval(y[idx_s, 1L], event_s))
+          event_list[[s]] <- event_s
+          di_list[[s]] <- as.integer(tabulate(match(ev_s, event_s), nbins = m_s))
+          off <- off + m_s
+        }
+      }
+      if (length(zero_ev_strata) > 0L) {
+        warning(sprintf(
+          "Stratum(s) with zero uncensored events (%s) contribute no risk sets to the partial likelihood",
+          paste(zero_ev_strata, collapse = ", ")
+        ))
+      }
+      event <- unlist(event_list, use.names = FALSE)
+      if (!length(event))
+        stop("No nonzero event times: upstream domain unsupported")
+      m_tot <- length(event)
+      di <- matrix(as.numeric(unlist(di_list, use.names = FALSE)), ncol = 1L)
+      n_ev_tot <- sum(del[, 1L] == 1)
+      t2 <- matrix(c(event, rep(0, n_ev_tot - m_tot)), ncol = 1L)
+      Mi <- list(
+        nr = n_obs, nc = m_tot,
+        lo = lo, hi = hi,
+        ord = seq_len(m_tot), inv = seq_len(m_tot),
+        nested = FALSE, obs = NULL
+      )
+      res <- list(y, x, del, z, Mi, m_tot, t2, di)
+      attr(res, "sort_order") <- o
+      return(res)
     }
     ev <- y[del[, 1] == 1, 1]
     event <- unique(ev[ev != 0])
@@ -263,6 +353,44 @@ fhl_make_data <-
     attr(res, "sort_order") <- o
     res
   }
+
+fhl_normalize_strata_calls <- function(formula) {
+  bars <- expandSlash(findbars(formula[[3L]]))
+  if (length(bars) > 0L) {
+    for (b in bars) {
+      fhl_check_no_special_calls(b, specials = "strata", fn_name = "frailtyHL() random-effect terms")
+    }
+  }
+  rewrite_ast <- function(expr) {
+    if (is.null(expr) || is.symbol(expr) || !is.language(expr)) {
+      return(expr)
+    }
+    if (is.call(expr)) {
+      head_expr <- expr[[1L]]
+      while (is.call(head_expr) && length(head_expr) == 2L && identical(head_expr[[1L]], as.name("("))) {
+        head_expr <- head_expr[[2L]]
+      }
+      if (is.call(head_expr) && length(head_expr) == 3L &&
+          is.symbol(head_expr[[1L]]) &&
+          (identical(as.character(head_expr[[1L]]), "::") ||
+           identical(as.character(head_expr[[1L]]), ":::")) &&
+          is.symbol(head_expr[[2L]]) && is.symbol(head_expr[[3L]]) &&
+          identical(as.character(head_expr[[2L]]), "survival") &&
+          identical(as.character(head_expr[[3L]]), "strata")) {
+        expr[[1L]] <- as.name("strata")
+      }
+      if (length(expr) >= 2L) {
+        for (k in 2L:length(expr)) {
+          expr[[k]] <- rewrite_ast(expr[[k]])
+        }
+      }
+    }
+    expr
+  }
+  out <- rewrite_ast(formula)
+  environment(out) <- environment(formula)
+  out
+}
 
 fhl_check_no_special_calls <- function(formula, specials = c("strata", "cluster"), fn_name = "frailtyHL()") {
   found <- character(0)
@@ -308,6 +436,9 @@ fhl_check_no_special_calls <- function(formula, specials = c("strata", "cluster"
   if (length(found) > 0L) {
     if (identical(specials, "strata")) {
       stop(sprintf("'strata()' terms are not supported in %s.", fn_name), call. = FALSE)
+    }
+    if (identical(specials, "cluster")) {
+      stop(sprintf("'cluster()' terms are not supported in %s; use '(1 | group)' for random effects.", fn_name), call. = FALSE)
     }
     if (identical(fn_name, "frailtyHL()")) {
       stop("'strata()' and 'cluster()' terms are not supported in frailtyHL(); use '(1 | group)' for random effects.", call. = FALSE)

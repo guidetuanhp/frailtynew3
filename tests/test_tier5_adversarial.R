@@ -23,28 +23,29 @@ data(test, package = "frailtynew3")
 data(renal, package = "frailtynew3")
 
 # ------------------------------------------------------------------------------
-# BUG-2: Unsupported strata() and cluster() specials rejected cleanly
+# BUG-2: Unsupported cluster() special rejected cleanly in frailtyHL();
+#        strata() supported in frailtyHL() (collinear predictors rejected),
+#        and strata() still rejected in hlike.frailty()
 # ------------------------------------------------------------------------------
 for (dist in c("Gamma", "Normal")) {
-  assert_err_match(
-    frailtyHL(Surv(time, status) ~ sex + strata(disease) + (1 | id), kidney, RandDist = dist),
-    "strata\\(\\).*cluster\\(\\).*not supported",
-    paste0("frailtyHL_strata_", dist)
-  )
+  invisible(capture.output(
+    f_str <- frailtyHL(Surv(time, status) ~ sex + strata(disease) + (1 | id), kidney, RandDist = dist)
+  ))
+  stopifnot(identical(unname(f_str$convergence), "converged"), identical(f_str$nstrata, 4L))
   assert_err_match(
     frailtyHL(Surv(time, status) ~ sex + cluster(disease) + (1 | id), kidney, RandDist = dist),
-    "strata\\(\\).*cluster\\(\\).*not supported",
+    "cluster\\(\\).*not supported",
     paste0("frailtyHL_cluster_", dist)
   )
 }
 assert_err_match(
   frailtyHL(Surv(time, del) ~ gp + strata(gp) + (1 | rat), ren, RandDist = "AR1"),
-  "strata\\(\\).*cluster\\(\\).*not supported",
-  "frailtyHL_strata_AR1"
+  "collinear with strata|rank deficient",
+  "frailtyHL_strata_collinear_AR1"
 )
 assert_err_match(
   frailtyHL(Surv(time, del) ~ gp + cluster(rat) + (1 | rat), ren, RandDist = "AR1"),
-  "strata\\(\\).*cluster\\(\\).*not supported",
+  "cluster\\(\\).*not supported",
   "frailtyHL_cluster_AR1"
 )
 
@@ -347,10 +348,18 @@ stopifnot(
 )
 
 # ------------------------------------------------------------------------------
-# BUG-R2-3: survival::strata/cluster rejection, plain column non-regression, dot formulas
+# BUG-R2-3: survival::strata support in frailtyHL(), rejection elsewhere,
+#           plain column non-regression, dot formulas
 # ------------------------------------------------------------------------------
-assert_err_match(frailtyHL(Surv(time, status) ~ sex + survival::strata(disease) + (1 | id), kidney), "strata", "fhl_ns_strata")
-assert_err_match(frailtyHL(Surv(time, status) ~ sex + survival:::strata(disease) + (1 | id), kidney), "strata", "fhl_ns3_strata")
+invisible(capture.output({
+  f_ns_str1 <- frailtyHL(Surv(time, status) ~ sex + survival::strata(disease) + (1 | id), kidney)
+  f_ns_str2 <- frailtyHL(Surv(time, status) ~ sex + survival:::strata(disease) + (1 | id), kidney)
+}))
+stopifnot(
+  identical(unname(f_ns_str1$convergence), "converged"),
+  identical(unname(f_ns_str2$convergence), "converged"),
+  max(abs(f_ns_str1$FixCoef - f_ns_str2$FixCoef)) < 1e-12
+)
 assert_err_match(frailtyHL(Surv(time, status) ~ sex + survival::cluster(disease) + (1 | id), kidney), "cluster", "fhl_ns_cluster")
 assert_err_match(frailtyHL(Surv(time, status) ~ sex + survival:::cluster(disease) + (1 | id), kidney), "cluster", "fhl_ns3_cluster")
 assert_err_match(hlike.frailty(CmpRsk(time, status) ~ x1 + survival::strata(z_str) + cluster(id), test_str, inits_cr), "strata", "cr_ns_strata")
