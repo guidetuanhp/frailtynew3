@@ -271,4 +271,117 @@ err_re <- tryCatch(
 )
 stopifnot(is.character(err_re), grepl("strata", err_re))
 
+# ==============================================================================
+# 4. Automatic event-order stratification: strata.event = "common" / "specific"
+#    and max.strata, plus formula interactions x:strata(s)
+# ==============================================================================
+kidney_rec <- kidney
+kidney_rec$recur <- ave(seq_len(nrow(kidney_rec)), kidney_rec$id, FUN = seq_along)
+
+# 4a. strata.event = "common" matches manual strata(recur) exactly (Normal & Gamma)
+for (dist in c("Normal", "Gamma")) {
+  invisible(capture.output({
+    f_auto_c <- frailtyHL(
+      Surv(time, status) ~ sex + age + (1 | id),
+      data = kidney, RandDist = dist, mord = 0, dord = 1,
+      strata.event = "common"
+    )
+    f_man_c <- frailtyHL(
+      Surv(time, status) ~ sex + age + strata(recur) + (1 | id),
+      data = kidney_rec, RandDist = dist, mord = 0, dord = 1
+    )
+  }))
+  stopifnot(
+    identical(unname(f_auto_c$convergence), "converged"),
+    identical(f_auto_c$nstrata, 2L),
+    identical(f_auto_c$strata_levels, c("Event 1", "Event 2")),
+    identical(f_auto_c$strata_event, "common")
+  )
+  assert_close(f_auto_c$FixCoef, f_man_c$FixCoef, tol = 1e-12, label = paste0("auto_common_fix_", dist))
+  assert_close(f_auto_c$RandCoef, f_man_c$RandCoef, tol = 1e-12, label = paste0("auto_common_rand_", dist))
+  assert_close(f_auto_c$aic, f_man_c$aic, tol = 1e-12, label = paste0("auto_common_aic_", dist))
+}
+
+# 4b. strata.event = "specific" matches manual (sex + age):strata(recur) & coxph
+cx_spec <- coxph(
+  Surv(time, status) ~ (sex + age):strata(recur),
+  data = kidney_rec, ties = "breslow"
+)
+# Reorder coxph coefficients from covariate-major (sex1, sex2, age1, age2)
+# to stratum-major (sex1, age1, sex2, age2)
+ord_sm <- c(1L, 3L, 2L, 4L)
+invisible(capture.output(
+  f_spec_cox <- frailtyHL(
+    Surv(time, status) ~ sex + age + (1 | id),
+    data = kidney, RandDist = "Normal", varfixed = TRUE, varinit = 0,
+    strata.event = "specific"
+  )
+))
+stopifnot(
+  identical(unname(f_spec_cox$convergence), "converged"),
+  identical(f_spec_cox$nstrata, 2L),
+  identical(rownames(f_spec_cox$FixCoef), c("sex [Event 1]", "age [Event 1]", "sex [Event 2]", "age [Event 2]"))
+)
+assert_close(f_spec_cox$FixCoef[, "Estimate"], coef(cx_spec)[ord_sm], tol = 1e-7, label = "auto_spec_cox_beta")
+assert_close(f_spec_cox$FixCoef[, "Std. Error"], sqrt(diag(vcov(cx_spec)))[ord_sm], tol = 1e-7, label = "auto_spec_cox_se")
+
+# Normal & Gamma across HL orders for strata.event = "specific"
+for (dist in c("Normal", "Gamma")) {
+  invisible(capture.output({
+    f_auto_s <- frailtyHL(
+      Surv(time, status) ~ sex + age + (1 | id),
+      data = kidney, RandDist = dist, mord = 0, dord = 1,
+      strata.event = "specific"
+    )
+    f_man_s <- frailtyHL(
+      Surv(time, status) ~ (sex + age):strata(recur) + (1 | id),
+      data = kidney_rec, RandDist = dist, mord = 0, dord = 1
+    )
+  }))
+  stopifnot(
+    identical(unname(f_auto_s$convergence), "converged"),
+    identical(f_auto_s$strata_event, "specific")
+  )
+  assert_close(f_auto_s$FixCoef, f_man_s$FixCoef[ord_sm, , drop = FALSE], tol = 1e-12, label = paste0("auto_spec_fix_", dist))
+  assert_close(f_auto_s$RandCoef, f_man_s$RandCoef, tol = 1e-12, label = paste0("auto_spec_rand_", dist))
+  assert_close(f_auto_s$aic, f_man_s$aic, tol = 1e-12, label = paste0("auto_spec_aic_", dist))
+}
+
+# 4c. LTRC + max.strata = 2 + shuffled rows + 2-RE multilevel on cgd
+set.seed(42)
+cgd_shuf <- cgd[sample.int(nrow(cgd)), ]
+invisible(capture.output({
+  f_cgd_orig <- frailtyHL(
+    Surv(tstart, tstop, status) ~ treat + (1 | center) + (1 | id),
+    data = cgd, RandDist = "Normal", mord = 0, dord = 1,
+    strata.event = "specific", max.strata = 2
+  )
+  f_cgd_shuf <- frailtyHL(
+    Surv(tstart, tstop, status) ~ treat + (1 | center) + (1 | id),
+    data = cgd_shuf, RandDist = "Normal", mord = 0, dord = 1,
+    strata.event = "specific", max.strata = 2
+  )
+}))
+stopifnot(
+  identical(unname(f_cgd_orig$convergence), "converged"),
+  identical(f_cgd_orig$nstrata, 2L),
+  identical(f_cgd_orig$strata_levels, c("Event 1", "Event 2+")),
+  identical(rownames(f_cgd_orig$FixCoef), c("treatrIFN-g [Event 1]", "treatrIFN-g [Event 2+]"))
+)
+assert_close(f_cgd_orig$FixCoef, f_cgd_shuf$FixCoef, tol = 1e-10, label = "cgd_ltrc_shuf_fix")
+assert_close(f_cgd_orig$RandCoef, f_cgd_shuf$RandCoef, tol = 1e-10, label = "cgd_ltrc_shuf_rand")
+
+# 4d. Validation checks for strata.event and max.strata
+err_conflict <- tryCatch(
+  frailtyHL(Surv(time, status) ~ age + strata(sex) + (1 | id), kidney, strata.event = "specific"),
+  error = function(e) conditionMessage(e)
+)
+stopifnot(is.character(err_conflict), grepl("Cannot combine explicit 'strata\\(\\)'", err_conflict))
+
+err_bad_ms <- tryCatch(
+  frailtyHL(Surv(time, status) ~ sex + age + (1 | id), kidney, strata.event = "specific", max.strata = 1),
+  error = function(e) conditionMessage(e)
+)
+stopifnot(is.character(err_bad_ms), grepl("max.strata", err_bad_ms))
+
 cat("All stratified Cox frailty tests PASSED!\n")

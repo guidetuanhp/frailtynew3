@@ -354,6 +354,57 @@ fhl_make_data <-
     res
   }
 
+fhl_build_event_strata <- function(subj_fac, y, L0, leftT, max_strata = NULL) {
+  n <- length(subj_fac)
+  g_int <- as.integer(subj_fac)
+  if (isTRUE(leftT == 1L)) {
+    o_ev <- order(g_int, L0[, 1L], y[, 1L], seq_len(n))
+    ev_ord <- integer(n)
+    ev_ord[o_ev] <- as.integer(ave(seq_len(n), g_int[o_ev], FUN = seq_along))
+  } else {
+    ev_ord <- as.integer(ave(seq_len(n), g_int, FUN = seq_along))
+  }
+  max_ev <- max(ev_ord)
+  if (!is.null(max_strata) && max_ev > max_strata) {
+    ev_cap <- pmin(ev_ord, as.integer(max_strata))
+    levs <- c(paste0("Event ", seq_len(max_strata - 1L)), paste0("Event ", max_strata, "+"))
+    strata_vec <- factor(ev_cap, levels = seq_len(max_strata), labels = levs)
+  } else {
+    levs <- paste0("Event ", seq_len(max_ev))
+    strata_vec <- factor(ev_ord, levels = seq_len(max_ev), labels = levs)
+  }
+  strata_vec <- droplevels(strata_vec)
+  if (nlevels(strata_vec) < 2L) {
+    warning(
+      "strata.event produced only 1 stratum (each cluster has at most 1 observation); fitting unstratified model",
+      call. = FALSE
+    )
+  }
+  strata_vec
+}
+
+fhl_expand_x_by_strata <- function(x, namesX, strata_vec) {
+  p <- ncol(x)
+  S <- nlevels(strata_vec)
+  if (is.null(p) || p == 0L || S < 2L) {
+    return(list(x = x, namesX = namesX))
+  }
+  n <- nrow(x)
+  levs <- levels(strata_vec)
+  s_int <- as.integer(strata_vec)
+  x_exp <- matrix(0.0, nrow = n, ncol = p * S)
+  names_exp <- character(p * S)
+  for (s in seq_len(S)) {
+    idx_s <- which(s_int == s)
+    col_idx <- ((s - 1L) * p + 1L):(s * p)
+    if (length(idx_s) > 0L) {
+      x_exp[idx_s, col_idx] <- x[idx_s, , drop = FALSE]
+    }
+    names_exp[col_idx] <- paste0(namesX, " [", levs[s], "]")
+  }
+  list(x = x_exp, namesX = names_exp)
+}
+
 fhl_normalize_strata_calls <- function(formula) {
   bars <- expandSlash(findbars(formula[[3L]]))
   if (length(bars) > 0L) {
