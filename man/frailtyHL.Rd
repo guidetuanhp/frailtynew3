@@ -110,6 +110,10 @@ diagnostic warning is emitted recommending \code{dord = 1} (\code{ISS-M3-007}).
 \item{Hinv}{Inverse h-likelihood Hessian matrix at convergence.}
 \item{p}{Number of fixed-effect parameters.}
 \item{q}{Vector of random-effect dimensions.}
+\item{baseline}{Data frame of Breslow baseline hazard estimates at distinct observed event
+times with columns \code{stratum} (\code{"All"} when unstratified, or the stratum label),
+\code{time}, \code{hazard} (baseline hazard jump \eqn{\hat{\lambda}_{0s}(t_k)}), and
+\code{cumhaz} (cumulative baseline hazard \eqn{\hat{\Lambda}_{0s}(t_k)} within each stratum).}
 \item{nstrata}{Number of strata (present when \code{strata()} or \code{strata.event != "none"} is specified).}
 \item{strata_levels}{Character vector of stratum levels (present when stratified).}
 \item{strata_event}{Automatic event-order stratification mode (\code{"common"} or \code{"specific"}, present when \code{strata.event != "none"}).}

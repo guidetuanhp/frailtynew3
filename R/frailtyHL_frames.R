@@ -340,6 +340,14 @@ fhl_make_data <-
       )
       res <- list(y, x, del, z, Mi, m_tot, t2, di)
       attr(res, "sort_order") <- o
+      m_per_stratum <- lengths(event_list)
+      attr(res, "baseline_meta") <- list(
+        stratum = rep(levels(strata), times = m_per_stratum),
+        time = as.numeric(event),
+        di = as.numeric(di[, 1L]),
+        counts = as.integer(m_per_stratum),
+        has_ltrc = any(L0[, 1L] > 0)
+      )
       return(res)
     }
     ev <- y[del[, 1] == 1, 1]
@@ -351,6 +359,15 @@ fhl_make_data <-
     Mi <- fhl_build_risk_set(y[, 1], L0[, 1], event)
     res <- list(y, x, del, z, Mi, length(event), t2, di)
     attr(res, "sort_order") <- o
+    stratum_lbl <- if (!is.null(strata) && nlevels(strata) >= 1L) levels(strata)[1L] else "All"
+    m_tot <- length(event)
+    attr(res, "baseline_meta") <- list(
+      stratum = rep(stratum_lbl, m_tot),
+      time = as.numeric(event[Mi$ord]),
+      di = as.numeric(di[Mi$ord, 1L]),
+      counts = as.integer(m_tot),
+      has_ltrc = !isTRUE(Mi$nested)
+    )
     res
   }
 
@@ -360,9 +377,9 @@ fhl_build_event_strata <- function(subj_fac, y, L0, leftT, max_strata = NULL) {
   if (isTRUE(leftT == 1L)) {
     o_ev <- order(g_int, L0[, 1L], y[, 1L], seq_len(n))
     ev_ord <- integer(n)
-    ev_ord[o_ev] <- as.integer(ave(seq_len(n), g_int[o_ev], FUN = seq_along))
+    ev_ord[o_ev] <- as.integer(stats::ave(seq_len(n), g_int[o_ev], FUN = seq_along))
   } else {
-    ev_ord <- as.integer(ave(seq_len(n), g_int, FUN = seq_along))
+    ev_ord <- as.integer(stats::ave(seq_len(n), g_int, FUN = seq_along))
   }
   max_ev <- max(ev_ord)
   if (!is.null(max_strata) && max_ev > max_strata) {

@@ -384,4 +384,78 @@ err_bad_ms <- tryCatch(
 )
 stopifnot(is.character(err_bad_ms), grepl("max.strata", err_bad_ms))
 
+# ==============================================================================
+# 5. Baseline hazard ($baseline) verification across unstratified, stratified,
+#    LTRC, Cox limit (vs survival::basehaz), Normal/Gamma/AR(1), and p = 0
+# ==============================================================================
+check_baseline_schema <- function(bl, expected_strata = NULL) {
+  stopifnot(
+    is.data.frame(bl),
+    identical(names(bl), c("stratum", "time", "hazard", "cumhaz")),
+    is.character(bl$stratum),
+    is.numeric(bl$time),
+    is.numeric(bl$hazard),
+    is.numeric(bl$cumhaz),
+    nrow(bl) > 0L,
+    all(is.finite(bl$hazard)),
+    all(bl$hazard > 0),
+    all(is.finite(bl$cumhaz))
+  )
+  for (s in unique(bl$stratum)) {
+    sub_b <- bl[bl$stratum == s, , drop = FALSE]
+    stopifnot(!is.unsorted(sub_b$time, strictly = TRUE))
+    assert_close(sub_b$cumhaz, cumsum(sub_b$hazard), tol = 1e-12, label = paste0("cumhaz_", s))
+  }
+  if (!is.null(expected_strata)) {
+    stopifnot(identical(unique(bl$stratum), expected_strata))
+  }
+}
+
+# 5a. Unstratified Cox limit matches survival::basehaz(..., centered = FALSE)
+cx_un <- coxph(Surv(time, status) ~ sex + age, data = kidney, ties = "breslow")
+bh_un <- basehaz(cx_un, centered = FALSE)
+bh_un_ev <- bh_un[bh_un$time %in% unique(kidney$time[kidney$status == 1]), ]
+invisible(capture.output(
+  f_un_cox <- frailtyHL(
+    Surv(time, status) ~ sex + age + (1 | id),
+    data = kidney, RandDist = "Normal", varfixed = TRUE, varinit = 0
+  )
+))
+check_baseline_schema(f_un_cox$baseline, expected_strata = "All")
+assert_close(f_un_cox$baseline$time, bh_un_ev$time, tol = 1e-12, label = "unstr_bh_time")
+assert_close(f_un_cox$baseline$cumhaz, bh_un_ev$hazard, tol = 1e-7, label = "unstr_bh_cumhaz")
+
+# 5b. Stratified Cox limit matches survival::basehaz(..., centered = FALSE)
+bh_k2 <- basehaz(cx_k2, centered = FALSE)
+check_baseline_schema(f_k2$baseline)
+for (s in unique(f_k2$baseline$stratum)) {
+  sub_f <- f_k2$baseline[f_k2$baseline$stratum == s, ]
+  sub_c <- bh_k2[as.character(bh_k2$strata) == s & bh_k2$time %in% sub_f$time, ]
+  assert_close(sub_f$time, sub_c$time, tol = 1e-12, label = paste0("k2_bh_time_", s))
+  assert_close(sub_f$cumhaz, sub_c$hazard, tol = 1e-7, label = paste0("k2_bh_cumhaz_", s))
+}
+
+# 5c. Stratified LTRC (cgd) Cox limit matches survival::basehaz(..., centered = FALSE)
+bh_cgd <- basehaz(cx_cgd, centered = FALSE)
+check_baseline_schema(f_cgd$baseline)
+for (s in unique(f_cgd$baseline$stratum)) {
+  sub_f <- f_cgd$baseline[f_cgd$baseline$stratum == s, ]
+  sub_c <- bh_cgd[as.character(bh_cgd$strata) == s & bh_cgd$time %in% sub_f$time, ]
+  assert_close(sub_f$time, sub_c$time, tol = 1e-12, label = paste0("cgd_bh_time_", s))
+  assert_close(sub_f$cumhaz, sub_c$hazard, tol = 1e-7, label = paste0("cgd_bh_cumhaz_", s))
+}
+
+# 5d. Shuffled LTRC data produces identical baseline
+assert_close(f_cgd_orig$baseline$hazard, f_cgd_shuf$baseline$hazard, tol = 1e-10, label = "cgd_shuf_bh_haz")
+assert_close(f_cgd_orig$baseline$cumhaz, f_cgd_shuf$baseline$cumhaz, tol = 1e-10, label = "cgd_shuf_bh_cum")
+stopifnot(identical(f_cgd_orig$baseline$stratum, f_cgd_shuf$baseline$stratum))
+
+# 5e. Positive frailty variance: Normal, Gamma, AR(1), p = 0, and auto strata.event
+check_baseline_schema(f_auto_c$baseline, expected_strata = c("Event 1", "Event 2"))
+check_baseline_schema(f_auto_s$baseline, expected_strata = c("Event 1", "Event 2"))
+check_baseline_schema(f_ar1_str$baseline, expected_strata = c("A", "B"))
+check_baseline_schema(f_p0$baseline)
+assert_close(f_auto_c$baseline$hazard, f_man_c$baseline$hazard, tol = 1e-12, label = "auto_man_bh_haz")
+assert_close(f_auto_c$baseline$cumhaz, f_man_c$baseline$cumhaz, tol = 1e-12, label = "auto_man_bh_cum")
+
 cat("All stratified Cox frailty tests PASSED!\n")

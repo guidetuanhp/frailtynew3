@@ -364,7 +364,99 @@ fhl_prepare_cox_data <- function(
     x = x, z = z, y = y, del = del, Mi = Mi, idx2 = idx2, t2 = t2, di = di,
     beta_h = beta_h, v_h = v_h, alpha_h = alpha_h, ar1_seq = ar1_seq,
     namesX = namesX, namesRE = namesRE, censor = censor,
-    strata = strata_vec, strata_event = strata.event
+    strata = strata_vec, strata_event = strata.event,
+    baseline_meta = attr(res1, "baseline_meta")
+  )
+}
+
+fhl_compute_cox_baseline <- function(prep, beta_h, v_h, RandDist) {
+  meta <- prep$baseline_meta
+  if (is.null(meta) || length(meta$time) == 0L) {
+    return(NULL)
+  }
+  eta <- if (prep$p > 0L) as.numeric(prep$x %*% beta_h) else numeric(prep$n)
+  if (identical(RandDist, "AR1")) {
+    eta <- eta + as.numeric(v_h)
+  } else if (prep$nrand > 0L) {
+    qcum <- cumsum(c(0L, prep$q))
+    for (r in seq_len(prep$nrand)) {
+      v_r <- as.numeric(v_h[(qcum[r] + 1L):qcum[r + 1L]])
+      z_r <- prep$z[[r]]
+      grp <- attr(z_r, "fhl_group")
+      if (!is.null(grp)) {
+        eta <- eta + v_r[grp]
+      } else {
+        eta <- eta + as.numeric(z_r %*% v_r)
+      }
+    }
+  }
+  w <- exp(eta)
+  lo <- prep$Mi$lo
+  hi <- prep$Mi$hi
+  m_tot <- length(meta$time)
+  active <- which(hi > lo)
+  risk_denom <- numeric(m_tot)
+  if (!isTRUE(meta$has_ltrc)) {
+    bucket <- numeric(m_tot)
+    if (length(active) > 0L) {
+      rs <- rowsum(w[active], hi[active], reorder = FALSE)
+      bucket[as.integer(rownames(rs))] <- as.numeric(rs[, 1L])
+    }
+    off <- 0L
+    for (m_s in meta$counts) {
+      if (m_s > 0L) {
+        rng <- (off + 1L):(off + m_s)
+        risk_denom[rng] <- rev(cumsum(rev(bucket[rng])))
+        off <- off + m_s
+      }
+    }
+  } else {
+    diff_arr <- numeric(m_tot)
+    if (length(active) > 0L) {
+      rs_add <- rowsum(w[active], lo[active] + 1L, reorder = FALSE)
+      add_idx <- as.integer(rownames(rs_add))
+      diff_arr[add_idx] <- diff_arr[add_idx] + as.numeric(rs_add[, 1L])
+      pos_counts <- meta$counts[meta$counts > 0L]
+      is_end <- logical(m_tot)
+      is_end[cumsum(pos_counts)] <- TRUE
+      sub_idx <- active[!is_end[hi[active]]]
+      if (length(sub_idx) > 0L) {
+        rs_sub <- rowsum(w[sub_idx], hi[sub_idx] + 1L, reorder = FALSE)
+        s_idx <- as.integer(rownames(rs_sub))
+        diff_arr[s_idx] <- diff_arr[s_idx] - as.numeric(rs_sub[, 1L])
+      }
+    }
+    off <- 0L
+    for (m_s in meta$counts) {
+      if (m_s > 0L) {
+        rng <- (off + 1L):(off + m_s)
+        risk_denom[rng] <- cumsum(diff_arr[rng])
+        off <- off + m_s
+      }
+    }
+    bad <- which(!is.finite(risk_denom) | risk_denom <= 0)
+    if (length(bad) > 0L) {
+      for (k in bad) {
+        risk_denom[k] <- sum(w[lo < k & hi >= k])
+      }
+    }
+  }
+  jumps <- meta$di / risk_denom
+  cumhaz <- numeric(m_tot)
+  off <- 0L
+  for (m_s in meta$counts) {
+    if (m_s > 0L) {
+      rng <- (off + 1L):(off + m_s)
+      cumhaz[rng] <- cumsum(jumps[rng])
+      off <- off + m_s
+    }
+  }
+  data.frame(
+    stratum = meta$stratum,
+    time = meta$time,
+    hazard = jumps,
+    cumhaz = cumhaz,
+    stringsAsFactors = FALSE
   )
 }
 
@@ -560,6 +652,7 @@ fhl_format_cox_result <- function(
   result$Hinv <- Hinv
   result$p <- prep$p
   result$q <- prep$q
+  result$baseline <- fhl_compute_cox_baseline(prep, beta_h, v_h, RandDist)
   if (!is.null(prep$strata)) {
     result$nstrata <- nlevels(prep$strata)
     result$strata_levels <- levels(prep$strata)
