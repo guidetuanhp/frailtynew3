@@ -1,5 +1,8 @@
 \name{frailty.vs}
 \alias{frailty.vs}
+\alias{print.frailty.vs}
+\alias{summary.frailty.vs}
+\alias{print.summary.frailty.vs}
 \title{Penalized Variable Selection for Frailty Models}
 \description{
 \code{frailty.vs} performs penalized variable selection (LASSO, SCAD, and HL)
@@ -8,6 +11,12 @@ for fixed effects in log-normal Cox frailty models via hierarchical likelihood.
 \usage{
 frailty.vs(formula, model, penalty, data, B = NULL, v = NULL,
 alpha = NULL, tun1 = NULL, tun2 = NULL, varfixed = FALSE, varinit = 0.1)
+
+\method{print}{frailty.vs}(x, digits = 5, ...)
+
+\method{summary}{frailty.vs}(object, ...)
+
+\method{print}{summary.frailty.vs}(x, digits = 5, ...)
 }
 \arguments{
   \item{formula}{A formula object, with the response on the left of a \code{~} operator,
@@ -32,6 +41,10 @@ HL (\eqn{\tau = 2} corresponds to LASSO; \eqn{\tau < 2} gives Ridge-type shrinka
 \code{tun2} corresponds to weaker regularization.}
   \item{varfixed}{Logical; if \code{TRUE} (\code{FALSE}), frailty variance parameters are fixed (estimated).}
   \item{varinit}{Starting value for frailty variance when \code{alpha} is \code{NULL} (default \code{0.1}).}
+  \item{x}{An object of class \code{"frailty.vs"} or \code{"summary.frailty.vs"}.}
+  \item{object}{An object of class \code{"frailty.vs"}.}
+  \item{digits}{Number of decimal digits used when printing estimates (default \code{5}).}
+  \item{...}{Further arguments passed to or from other methods.}
 }
 \details{
 For LASSO and SCAD, \code{tun1} specifies the per-observation regularization parameter
@@ -51,7 +64,7 @@ than \code{0.078} (\code{369.12107}). See \code{system.file("ERRATA.md", package
 for full Chapter 7 errata (\code{ERR-VS-01..08}).
 }
 \value{
-A named list containing:
+An object of class \code{"frailty.vs"} (a named list) containing:
 \item{beta}{Estimated fixed-effect regression coefficients at the selected tuning parameter.}
 \item{se}{Sandwich standard errors of the estimated fixed-effect coefficients.}
 \item{v}{Estimated random-effect (log-frailty) predictions.}
@@ -63,6 +76,10 @@ A named list containing:
 \item{res1}{Internal preprocessed data and compressed risk-set list returned by
 \code{fhl_make_data} (containing sorted event times, design matrices, censoring
 indicators, and risk-set indices; not a tuning-grid summary matrix).}
+\item{model}{Character frailty distribution label (\code{"lognorm"}).}
+\item{penalty}{Normalized penalty label (\code{"lasso"}, \code{"scad"}, or \code{"hl"}).}
+\item{formula}{Model formula supplied to \code{frailty.vs}.}
+\item{FixCoef}{Two-column matrix of estimated fixed effects and standard errors with predictor row names.}
 }
 \references{
 Ha, I. D., Pan, J., Oh, S. and Lee, Y. (2014). Penalized variable selection for

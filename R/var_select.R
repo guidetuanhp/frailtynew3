@@ -168,6 +168,11 @@ fhl_vs_print_result <- function(result, model, penalty, formula, namesX, res1) {
   print("==BIC==")
   print(as.numeric(result$BIC))
   result$res1 <- res1
+  result$model <- model
+  result$penalty <- penalty
+  result$formula <- formula
+  result$FixCoef <- print_mat
+  class(result) <- "frailty.vs"
   result
 }
 
@@ -304,4 +309,93 @@ frailty.vs <- function(
     B = B, v = v, alpha = alpha, tun1 = tun1, tun2 = tun2,
     eval_env = user_env, prepped = info
   )
+}
+
+# ------------------------------------------------------------------------------
+# S3 Print and Summary Methods for frailty.vs Objects
+# ------------------------------------------------------------------------------
+print.frailty.vs <- function(x, digits = 5, ...) {
+  cat("Variable Selection in Frailty Model\n")
+  if (!is.null(x$model)) cat("Model  : ", x$model, "\n", sep = "")
+  if (!is.null(x$penalty)) cat("Penalty: ", toupper(x$penalty), "\n", sep = "")
+  if (!is.null(x$formula)) {
+    cat("Formula: ", paste(deparse(x$formula), collapse = " "), "\n", sep = "")
+  }
+  if (!is.null(x$repetition) || !is.null(x$convergence)) {
+    st <- if (isTRUE(x$convergence == 1)) "converged" else "did not converge"
+    cat("Iterations: ", as.integer(x$repetition), " (", st, ")\n", sep = "")
+  }
+  coef_mat <- if (!is.null(x$FixCoef)) {
+    x$FixCoef
+  } else if (!is.null(x$beta)) {
+    cbind(Estimate = x$beta, `Std. Error` = x$se)
+  } else {
+    NULL
+  }
+  if (!is.null(coef_mat) && NROW(coef_mat) > 0L) {
+    cat("\nFixed coefficients:\n")
+    print(round(coef_mat, digits = digits))
+  }
+  if (!is.null(x$alpha)) {
+    cat("\nDispersion parameter:\n")
+    print(round(as.numeric(x$alpha), digits = digits))
+  }
+  if (!is.null(x$tuning_parameter)) {
+    cat("\nTuning parameter:\n")
+    print(x$tuning_parameter)
+  }
+  if (!is.null(x$BIC)) {
+    cat("\nBIC: ", format(as.numeric(x$BIC), digits = max(digits, 5L)), "\n", sep = "")
+  }
+  invisible(x)
+}
+
+summary.frailty.vs <- function(object, ...) {
+  coef_mat <- if (!is.null(object$FixCoef)) {
+    object$FixCoef
+  } else {
+    cbind(Estimate = object$beta, `Std. Error` = object$se)
+  }
+  v_vec <- as.numeric(object$v)
+  v_fin <- v_vec[is.finite(v_vec)]
+  v_sum <- if (length(v_fin) > 0L) {
+    c(
+      Min.   = min(v_fin),
+      Median = stats::median(v_fin),
+      Mean   = mean(v_fin),
+      SD     = stats::sd(v_fin),
+      Max.   = max(v_fin)
+    )
+  } else {
+    NULL
+  }
+  ans <- list(
+    model            = object$model,
+    penalty          = object$penalty,
+    formula          = object$formula,
+    repetition       = object$repetition,
+    convergence      = object$convergence,
+    FixCoef          = coef_mat,
+    alpha            = object$alpha,
+    tuning_parameter = object$tuning_parameter,
+    BIC              = as.numeric(object$BIC),
+    n_selected       = sum(is.finite(object$beta) & abs(object$beta) > 0),
+    n_total          = length(object$beta),
+    n_levels         = length(v_vec),
+    v_summary        = v_sum
+  )
+  class(ans) <- "summary.frailty.vs"
+  ans
+}
+
+print.summary.frailty.vs <- function(x, digits = 5, ...) {
+  print.frailty.vs(x, digits = digits, ...)
+  if (!is.null(x$n_total)) {
+    cat(sprintf("Selected predictors: %d / %d\n", as.integer(x$n_selected), as.integer(x$n_total)))
+  }
+  if (!is.null(x$v_summary)) {
+    cat(sprintf("\nRandom effects (v, %d levels):\n", as.integer(x$n_levels)))
+    print(round(x$v_summary, digits = digits))
+  }
+  invisible(x)
 }

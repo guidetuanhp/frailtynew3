@@ -198,23 +198,25 @@ jmfit2 <- function(jm1, jm2, data_conti, data_surv, Maxiter = 200,
   }
 
   F.Est <- cbind(beta_h, se_beh, t_value, p_value)
+  colnames(F.Est) <- c("Estimate", "Std. Error", "t_value", "p_value")
+  rownames(F.Est) <- c(res1[[8L]], res2[[15L]])
   D.Est <- cbind(phi_h, alpha_h, rho_h)
+  colnames(D.Est) <- c("phi_h", "alpha_h", "gamma_h")
   V.Est <- as.vector(v_h0)
   res <- list(
     F.Est = F.Est, D.Est = D.Est, V.Est = V.Est,
-    iter = i, convergence = convergence, converged = converged_flag
+    iter = i, convergence = convergence, converged = converged_flag,
+    model = "Joint Model (Longitudinal + Survival)",
+    formulas = list(longitudinal = jm1[[3L]], survival = jm2[[3L]]),
+    submodel_p = c(longitudinal = ncol(X1_mat), survival = ncol(X2_mat))
   )
+  class(res) <- "jmfit"
 
   print("Estimates for fixed effects")
-  print_mat1 <- res$F.Est
-  colnames(print_mat1) <- c("Estimate", "Std. Error", "t_value", "p_value")
-  rownames(print_mat1) <- c(res1[[8L]], res2[[15L]])
-  print(round(print_mat1, digits = 5))
+  print(round(res$F.Est, digits = 5))
 
   print("Estimates for dispersion parameters")
-  print_mat2 <- res$D.Est
-  colnames(print_mat2) <- c("phi_h", "alpha_h", "gamma_h")
-  print(round(print_mat2, digits = 5))
+  print(round(res$D.Est, digits = 5))
   res
 }
 
@@ -291,23 +293,25 @@ jmfit3 <- function(jm1, jm2, jm3, data_conti, data_surv, Maxiter = 200,
 
   rho1_h <- rho_h
   F.Est <- cbind(beta_h, se_beh, t_value, p_value)
+  colnames(F.Est) <- c("Estimate", "Std. Error", "t_value", "p_value")
+  rownames(F.Est) <- c(res1[[8L]], res2[[15L]], res3[[15L]])
   D.Est <- cbind(phi_h, alpha_h, rho1_h, rho2_h)
+  colnames(D.Est) <- c("phi_h", "alpha_h", "gamma1_h", "gamma2_h")
   V.Est <- as.vector(v_h0)
   res <- list(
     F.Est = F.Est, D.Est = D.Est, V.Est = V.Est,
-    iter = i, convergence = convergence, converged = converged_flag
+    iter = i, convergence = convergence, converged = converged_flag,
+    model = "Joint Model (Longitudinal + Competing-Risks Survival)",
+    formulas = list(longitudinal = jm1[[3L]], survival1 = jm2[[3L]], survival2 = jm3[[3L]]),
+    submodel_p = c(longitudinal = ncol(X1_mat), survival1 = ncol(X2_mat), survival2 = ncol(X3_mat))
   )
+  class(res) <- "jmfit"
 
   print("Estimates for fixed effects")
-  print_mat3 <- res$F.Est
-  colnames(print_mat3) <- c("Estimate", "Std. Error", "t_value", "p_value")
-  rownames(print_mat3) <- c(res1[[8L]], res2[[15L]], res3[[15L]])
-  print(round(print_mat3, digits = 5))
+  print(round(res$F.Est, digits = 5))
 
   print("Estimates for dispersion parameters")
-  print_mat4 <- res$D.Est
-  colnames(print_mat4) <- c("phi_h", "alpha_h", "gamma1_h", "gamma2_h")
-  print(round(print_mat4, digits = 5))
+  print(round(res$D.Est, digits = 5))
   res
 }
 
@@ -378,7 +382,10 @@ jmfit_FM <- function(jm1, jm2, data_conti, data_surv, Maxiter = 200,
   }
 
   F.Est <- cbind(beta_h, se_beh, t_value, p_value)
+  colnames(F.Est) <- c("Estimate", "Std. Error", "t_value", "p_value")
+  rownames(F.Est) <- c(res1[[15L]], res2[[15L]])
   D.Est <- cbind(alpha_h, rho_h)
+  colnames(D.Est) <- c("alpha_h", "rho_h")
   V.Est <- as.vector(v_h0)
 
   print(F.Est)
@@ -390,9 +397,190 @@ jmfit_FM <- function(jm1, jm2, data_conti, data_surv, Maxiter = 200,
   AIC <- cbind(cAIC, rAIC)
   print(AIC)
 
-  list(
+  res <- list(
     F.Est = F.Est, D.Est = D.Est, V.Est = V.Est,
     h.like = h.like, aic = AIC,
-    iter = i, convergence = convergence, converged = converged_flag
+    iter = i, convergence = convergence, converged = converged_flag,
+    model = "Joint Model (Bivariate Survival Frailty)",
+    formulas = list(survival1 = jm1[[3L]], survival2 = jm2[[3L]]),
+    submodel_p = c(survival1 = ncol(X1_mat), survival2 = ncol(X2_mat))
   )
+  class(res) <- "jmfit"
+  res
+}
+
+# ------------------------------------------------------------------------------
+# S3 Print and Summary Methods for jmfit Objects
+# ------------------------------------------------------------------------------
+fhl_jmfit_split_fe <- function(F.Est, submodel_p) {
+  if (is.null(F.Est) || is.null(submodel_p) || sum(submodel_p) != NROW(F.Est)) {
+    return(NULL)
+  }
+  out <- vector("list", length(submodel_p))
+  names(out) <- names(submodel_p)
+  offset <- 0L
+  for (k in seq_along(submodel_p)) {
+    pk <- as.integer(submodel_p[k])
+    if (pk > 0L) {
+      out[[k]] <- F.Est[(offset + 1L):(offset + pk), , drop = FALSE]
+    } else {
+      out[[k]] <- F.Est[0L, , drop = FALSE]
+    }
+    offset <- offset + pk
+  }
+  out
+}
+
+fhl_jmfit_submodel_label <- function(nm, idx) {
+  switch(
+    nm,
+    longitudinal = sprintf("Submodel %d (Longitudinal)", idx),
+    survival     = sprintf("Submodel %d (Survival)", idx),
+    survival1    = sprintf("Submodel %d (Survival 1)", idx),
+    survival2    = sprintf("Submodel %d (Survival 2)", idx),
+    sprintf("Submodel %d (%s)", idx, nm)
+  )
+}
+
+print.jmfit <- function(x, digits = 5, ...) {
+  title <- if (!is.null(x$model)) x$model else "Joint Model"
+  cat(title, "\n", sep = "")
+  if (!is.null(x$formulas) && length(x$formulas) > 0L) {
+    fnms <- names(x$formulas)
+    for (k in seq_along(x$formulas)) {
+      lbl <- if (!is.null(fnms)) fhl_jmfit_submodel_label(fnms[k], k) else sprintf("Submodel %d", k)
+      cat("  ", lbl, ": ", paste(deparse(x$formulas[[k]]), collapse = " "), "\n", sep = "")
+    }
+  }
+  if (!is.null(x$iter)) {
+    st <- if (isTRUE(x$converged)) "converged" else "did not converge"
+    conv_txt <- if (!is.null(x$convergence) && is.finite(x$convergence)) {
+      paste0(", err = ", format(x$convergence, digits = 4))
+    } else {
+      ""
+    }
+    cat("Iterations: ", as.integer(x$iter), " (", st, conv_txt, ")\n", sep = "")
+  }
+  cat("\nEstimates for fixed effects:\n")
+  fe_blocks <- fhl_jmfit_split_fe(x$F.Est, x$submodel_p)
+  if (!is.null(fe_blocks)) {
+    bnms <- names(fe_blocks)
+    for (k in seq_along(fe_blocks)) {
+      cat("  ", fhl_jmfit_submodel_label(bnms[k], k), ":\n", sep = "")
+      if (NROW(fe_blocks[[k]]) > 0L) {
+        print(round(fe_blocks[[k]], digits = digits))
+      } else {
+        cat("  (no fixed effects)\n")
+      }
+      if (k < length(fe_blocks)) cat("\n")
+    }
+  } else if (!is.null(x$F.Est)) {
+    print(round(x$F.Est, digits = digits))
+  }
+  if (!is.null(x$D.Est)) {
+    cat("\nEstimates for dispersion parameters:\n")
+    print(round(x$D.Est, digits = digits))
+  }
+  if (!is.null(x$h.like)) {
+    cat("\nLikelihood:\n")
+    print(round(x$h.like, digits = digits))
+  }
+  if (!is.null(x$aic)) {
+    cat("\nAIC:\n")
+    print(round(x$aic, digits = digits))
+  }
+  if (!is.null(x$V.Est) && length(x$V.Est) > 0L) {
+    v_fin <- x$V.Est[is.finite(x$V.Est)]
+    if (length(v_fin) > 0L) {
+      cat(sprintf(
+        "\nRandom effects (V.Est): %d clusters (mean = %.*f, sd = %.*f)\n",
+        length(x$V.Est), digits, mean(v_fin), digits, stats::sd(v_fin)
+      ))
+    }
+  }
+  invisible(x)
+}
+
+summary.jmfit <- function(object, ...) {
+  v_vec <- object$V.Est
+  v_fin <- if (!is.null(v_vec)) v_vec[is.finite(v_vec)] else numeric(0L)
+  v_sum <- if (length(v_fin) > 0L) {
+    c(
+      Min.   = min(v_fin),
+      Median = stats::median(v_fin),
+      Mean   = mean(v_fin),
+      SD     = stats::sd(v_fin),
+      Max.   = max(v_fin)
+    )
+  } else {
+    NULL
+  }
+  ans <- list(
+    model       = if (!is.null(object$model)) object$model else "Joint Model",
+    formulas    = object$formulas,
+    iter        = object$iter,
+    convergence = object$convergence,
+    converged   = object$converged,
+    F.Est       = object$F.Est,
+    submodels   = fhl_jmfit_split_fe(object$F.Est, object$submodel_p),
+    D.Est       = object$D.Est,
+    h.like      = object$h.like,
+    aic         = object$aic,
+    n_clusters  = length(v_vec),
+    v_summary   = v_sum
+  )
+  class(ans) <- "summary.jmfit"
+  ans
+}
+
+print.summary.jmfit <- function(x, digits = 5, ...) {
+  cat(x$model, "\n", sep = "")
+  if (!is.null(x$formulas) && length(x$formulas) > 0L) {
+    fnms <- names(x$formulas)
+    for (k in seq_along(x$formulas)) {
+      lbl <- if (!is.null(fnms)) fhl_jmfit_submodel_label(fnms[k], k) else sprintf("Submodel %d", k)
+      cat("  ", lbl, ": ", paste(deparse(x$formulas[[k]]), collapse = " "), "\n", sep = "")
+    }
+  }
+  if (!is.null(x$iter)) {
+    st <- if (isTRUE(x$converged)) "converged" else "did not converge"
+    conv_txt <- if (!is.null(x$convergence) && is.finite(x$convergence)) {
+      paste0(", err = ", format(x$convergence, digits = 4))
+    } else {
+      ""
+    }
+    cat("Iterations: ", as.integer(x$iter), " (", st, conv_txt, ")\n", sep = "")
+  }
+  cat("\nEstimates for fixed effects:\n")
+  if (!is.null(x$submodels) && length(x$submodels) > 0L) {
+    bnms <- names(x$submodels)
+    for (k in seq_along(x$submodels)) {
+      cat("  ", fhl_jmfit_submodel_label(bnms[k], k), ":\n", sep = "")
+      if (NROW(x$submodels[[k]]) > 0L) {
+        print(round(x$submodels[[k]], digits = digits))
+      } else {
+        cat("  (no fixed effects)\n")
+      }
+      if (k < length(x$submodels)) cat("\n")
+    }
+  } else if (!is.null(x$F.Est)) {
+    print(round(x$F.Est, digits = digits))
+  }
+  if (!is.null(x$D.Est)) {
+    cat("\nEstimates for dispersion parameters:\n")
+    print(round(x$D.Est, digits = digits))
+  }
+  if (!is.null(x$h.like)) {
+    cat("\nLikelihood:\n")
+    print(round(x$h.like, digits = digits))
+  }
+  if (!is.null(x$aic)) {
+    cat("\nAIC:\n")
+    print(round(x$aic, digits = digits))
+  }
+  if (!is.null(x$v_summary)) {
+    cat(sprintf("\nRandom effects (V.Est, %d clusters):\n", as.integer(x$n_clusters)))
+    print(round(x$v_summary, digits = digits))
+  }
+  invisible(x)
 }

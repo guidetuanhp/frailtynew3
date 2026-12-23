@@ -2,6 +2,7 @@
 \alias{frailtyHL}
 \alias{print.frailtyHL}
 \alias{summary.frailtyHL}
+\alias{print.summary.frailtyHL}
 \title{Fitting Frailty Models using H-likelihood Approach}
 \description{
 \code{frailtyHL} fits Cox proportional-hazards frailty models using h-likelihood
@@ -19,6 +20,8 @@ frailtyHL(formula, data, weights, subset, na.action, RandDist = "Normal",
 \method{summary}{frailtyHL}(object, ...)
 
 \method{print}{frailtyHL}(x, ...)
+
+\method{print}{summary.frailtyHL}(x, ...)
 }
 \arguments{
   \item{formula}{A formula object, with the \code{Surv} response on the left of a \code{~}
@@ -58,7 +61,7 @@ number of event-order strata when \code{strata.event != "none"}. Higher-order re
 are pooled into the final stratum (e.g., \code{max.strata = 2} creates \code{"Event 1"} and
 \code{"Event 2+"}).}
   \item{object}{A fitted object of class \code{"frailtyHL"}.}
-  \item{x}{A fitted object of class \code{"frailtyHL"}.}
+  \item{x}{A fitted object of class \code{"frailtyHL"} or \code{"summary.frailtyHL"}.}
   \item{...}{Further arguments passed to or from other methods (ignored).}
 }
 \details{

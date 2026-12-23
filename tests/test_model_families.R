@@ -40,6 +40,8 @@ for (dist in c("Gamma", "Normal")) {
       }
       sm <- summary(fit)
       stopifnot(inherits(fit, "frailtyHL"), inherits(sm, "summary.frailtyHL"))
+      sm_out <- capture.output(print(sm))
+      stopifnot(any(grepl("Fixed effects:", sm_out, fixed = TRUE)), !any(grepl('attr\\(,"class"\\)', sm_out)))
     }
   }
 }
@@ -121,6 +123,13 @@ stopifnot(
   all(is.finite(fit_a02$FixCoef)), is.finite(fit_a02$rho),
   all(is.finite(fit_a_lt$FixCoef)), is.finite(fit_a_lt$rho)
 )
+sm_a01 <- summary(fit_a01)
+sm_a01_out <- capture.output(print(sm_a01))
+stopifnot(
+  inherits(sm_a01, "summary.frailtyHL"),
+  is.finite(sm_a01$rho),
+  any(grepl("AR\\(1\\) rho:", sm_a01_out))
+)
 
 # 5. Competing risks (hlike.frailty) including order = 2 covariance validation
 n_t <- length(unique(test$id))
@@ -169,7 +178,15 @@ invisible(capture.output({
   fit_m2 <- mlmfit(jm_m2, cgd_rc, Maxiter = 20)
   fit_m1_hl11 <- mlmfit(jm_k1, kidney, Maxiter = 200, mord = 1)
 }))
-stopifnot(all(is.finite(fit_m1$F.Est)), all(is.finite(fit_m2$F.Est)), all(is.finite(fit_m1_hl11$F.Est)))
+stopifnot(
+  all(is.finite(fit_m1$F.Est)), all(is.finite(fit_m2$F.Est)), all(is.finite(fit_m1_hl11$F.Est)),
+  inherits(fit_m1, "mlmfit"), inherits(fit_m1_hl11, "mlmfit")
+)
+invisible(capture.output({
+  sm_m1 <- summary(fit_m1); print(fit_m1); print(sm_m1)
+  sm_m1_11 <- summary(fit_m1_hl11); print(sm_m1_11)
+}))
+stopifnot(inherits(sm_m1, "summary.mlmfit"), inherits(sm_m1_11, "summary.mlmfit"))
 
 jm_lt <- jointmodeling(Model = "mean", RespDist = "AFT", Link = "log", LinPred = Surv(L0, time, status) ~ sex + age + (1 | id), RandDist = "gaussian")
 stopifnot(inherits(try(mlmfit(jm_lt, df_lt), silent = TRUE), "try-error"))
@@ -181,7 +198,12 @@ jm2_s <- jointmodeling(Model = "mean", RespDist = "FM", Link = "log", LinPred = 
 jm2_s_aft <- jointmodeling(Model = "mean", RespDist = "AFT", Link = "log", LinPred = Surv(sur_time, status) ~ sex + age + (1 | id), RandDist = "gaussian")
 stopifnot(inherits(try(jmfit(list(jm2_l, jm2_s_aft), list(renal, renal_s), Maxiter = 5), silent = TRUE), "try-error"))
 invisible(capture.output(fit_jm2 <- jmfit(list(jm2_l, jm2_s), list(renal, renal_s), Maxiter = 10)))
-stopifnot(all(is.finite(fit_jm2$F.Est)), all(is.finite(fit_jm2$D.Est)))
+stopifnot(
+  all(is.finite(fit_jm2$F.Est)), all(is.finite(fit_jm2$D.Est)),
+  inherits(fit_jm2, "jmfit")
+)
+invisible(capture.output({ sm_jm2 <- summary(fit_jm2); print(fit_jm2); print(sm_jm2) }))
+stopifnot(inherits(sm_jm2, "summary.jmfit"), identical(length(sm_jm2$submodels), 2L))
 
 set.seed(1042)
 q_j <- 20L
@@ -202,7 +224,18 @@ invisible(capture.output({
   fit_jm3 <- jmfit(list(jm3_l, jm3_s1, jm3_s2), list(df_jl, df_js), Maxiter = 10)
   fit_fm <- jmfit(fm1_j, df_js, jm2 = fm2_j, data2 = df_js, Maxiter = 10)
 }))
-stopifnot(all(is.finite(fit_jm3$F.Est)), all(is.finite(fit_fm$F.Est)))
+stopifnot(
+  all(is.finite(fit_jm3$F.Est)), all(is.finite(fit_fm$F.Est)),
+  inherits(fit_jm3, "jmfit"), inherits(fit_fm, "jmfit")
+)
+invisible(capture.output({
+  sm_jm3 <- summary(fit_jm3); print(fit_jm3); print(sm_jm3)
+  sm_fm  <- summary(fit_fm);  print(fit_fm);  print(sm_fm)
+}))
+stopifnot(
+  inherits(sm_jm3, "summary.jmfit"), identical(length(sm_jm3$submodels), 3L),
+  inherits(sm_fm, "summary.jmfit"), !is.null(sm_fm$aic)
+)
 
 # 8. Variable selection (frailty.vs 1-RE & correlated 2-RE)
 vs_1_div_stopped <- tryCatch({
@@ -227,7 +260,16 @@ invisible(capture.output({
 }))
 stopifnot(
   all(is.finite(vs_1$beta)), is.finite(vs_1$BIC), vs_1$BIC < 99999, vs_1$convergence == 1L,
-  all(is.finite(vs_2$beta))
+  all(is.finite(vs_2$beta)),
+  inherits(vs_1, "frailty.vs"), inherits(vs_2, "frailty.vs")
+)
+sm_vs1 <- summary(vs_1)
+vs1_out <- capture.output({ print(vs_1); print(sm_vs1) })
+stopifnot(
+  inherits(sm_vs1, "summary.frailty.vs"),
+  any(grepl("Fixed coefficients:", vs1_out, fixed = TRUE)),
+  any(grepl("Selected predictors:", vs1_out, fixed = TRUE)),
+  !any(grepl("Length\\s+Class\\s+Mode", vs1_out))
 )
 
 set.seed(2028)
@@ -255,6 +297,9 @@ invisible(capture.output(
     tun1 = c(0.2, 0.5), tun2 = c(0.05, 0.1)
   )
 ))
-stopifnot(all(is.finite(vs_ln2$beta)), is.finite(vs_ln2$BIC))
+stopifnot(all(is.finite(vs_ln2$beta)), is.finite(vs_ln2$BIC), inherits(vs_ln2, "frailty.vs"))
+sm_vs2 <- summary(vs_ln2)
+invisible(capture.output(print(sm_vs2)))
+stopifnot(inherits(sm_vs2, "summary.frailty.vs"))
 
 cat("FRAILTYHLNEW MODEL-FAMILY TESTS PASS\n")

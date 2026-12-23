@@ -111,6 +111,9 @@ summary.frailtyHL <- function(object, ...) {
   }
   ans$FixCoef <- object$FixCoef
   ans$RandCoef <- object$RandCoef
+  if (identical(object$Model, "log-normal frailty model with AR(1)") && !is.null(object$rho)) {
+    ans$rho <- object$rho
+  }
   if (!is.null(object$nstrata) && object$nstrata > 1L) {
     ans$nstrata <- object$nstrata
     ans$strata_levels <- object$strata_levels
@@ -131,7 +134,11 @@ print.frailtyHL <- function(x, ...) {
   if (!is.null(x$formula)) {
     cat("Formula: ", paste(deparse(x$formula), collapse = " "), "\n", sep = "")
   }
-  if (!is.null(x$Method)) cat("Method : ", x$Method, "\n", sep = "")
+  if (!is.null(x$Method)) {
+    cat("Method : ", x$Method, "\n", sep = "")
+  } else if (!is.null(x$method)) {
+    cat(x$method, "\n", sep = "")
+  }
   if (!is.null(x$nstrata) && x$nstrata > 1L) {
     ev_tag <- if (!is.null(x$strata_event) && !identical(x$strata_event, "none")) {
       paste0(" [event-order: ", x$strata_event, "]")
@@ -151,7 +158,7 @@ print.frailtyHL <- function(x, ...) {
     cat("\nDispersion parameters:\n")
     print(x$RandCoef, digits = 4)
   }
-  if (identical(x$Model, "log-normal frailty model with AR(1)") && !is.null(x$rho)) {
+  if (isTRUE(grepl("AR\\(1\\)$", x$Model)) && !is.null(x$rho)) {
     cat("AR(1) rho: ", format(x$rho, digits = 4), "\n", sep = "")
   }
   if (!is.null(x$likelihood)) {
@@ -164,6 +171,8 @@ print.frailtyHL <- function(x, ...) {
   }
   invisible(x)
 }
+
+print.summary.frailtyHL <- function(x, ...) print.frailtyHL(x, ...)
 
 fhl_validate_frailtyhl_args <- function(
   formula, RandDist, mord, dord, Maxiter, convergence, varfixed, varinit, varnonneg,

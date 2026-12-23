@@ -1,5 +1,8 @@
 \name{mlmfit}
 \alias{mlmfit}
+\alias{print.mlmfit}
+\alias{summary.mlmfit}
+\alias{print.summary.mlmfit}
 \title{Accelerated Failure Time (AFT) Models with Random Effects}
 \description{
 \code{mlmfit} fits right-censored log-normal accelerated failure time (AFT)
@@ -8,6 +11,12 @@ likelihood.
 }
 \usage{
 mlmfit(jm1, data, weights, subset, na.action, Maxiter = 200, mord = 0, dord = 1)
+
+\method{print}{mlmfit}(x, digits = 5, ...)
+
+\method{summary}{mlmfit}(object, ...)
+
+\method{print}{summary.mlmfit}(x, digits = 5, ...)
 }
 \arguments{
   \item{jm1}{A \code{jointmodeling} object specifying the AFT random-effect model (\code{RespDist = "AFT"}).}
@@ -19,6 +28,10 @@ mlmfit(jm1, data, weights, subset, na.action, Maxiter = 200, mord = 0, dord = 1)
   \item{mord}{Order of Laplace approximation for fixed effects: \code{0} for \code{HL(0,1)} (default)
 or \code{1} for \code{HL(1,1)}.}
   \item{dord}{Order of Laplace approximation for dispersion parameters (currently \code{1}).}
+  \item{x}{An object of class \code{"mlmfit"} or \code{"summary.mlmfit"}.}
+  \item{object}{An object of class \code{"mlmfit"}.}
+  \item{digits}{Number of decimal digits used when printing estimates (default \code{5}).}
+  \item{...}{Further arguments passed to or from other methods.}
 }
 \details{
 Both \code{HL(0,1)} (\code{mord = 0}) and \code{HL(1,1)} (\code{mord = 1}) use the
@@ -31,11 +44,12 @@ converges to the true joint fixed point in 97 iterations. See
 errata (\code{ERR-CH8-01..08}).
 }
 \value{
-A named list containing:
+An object of class \code{"mlmfit"} (a named list) containing:
 \item{F.Est}{Matrix of fixed-effect estimates, standard errors, t-statistics, and p-values.}
 \item{D.Est}{Matrix of residual and random-effect variance component estimates (point estimates only; standard errors are not computed).}
 \item{V.Est}{Estimated random-effect predictions.}
-\item{Method}{Estimation method label (\code{"HL(1,1)"} when \code{mord = 1}).}
+\item{Method}{Estimation method label (\code{"HL(0,1)"} or \code{"HL(1,1)"}).}
+\item{formula}{Model formula supplied in \code{jm1}.}
 \item{mord}{Laplace order for fixed effects (returned when \code{mord = 1}).}
 \item{dord}{Laplace order for dispersion parameters (returned when \code{mord = 1}).}
 \item{iter}{Number of outer iterations executed.}

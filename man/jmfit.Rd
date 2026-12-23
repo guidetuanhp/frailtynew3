@@ -1,5 +1,8 @@
 \name{jmfit}
 \alias{jmfit}
+\alias{print.jmfit}
+\alias{summary.jmfit}
+\alias{print.summary.jmfit}
 \title{Joint Modelling of Longitudinal and Time-to-Event Data}
 \description{
 \code{jmfit} fits joint models of longitudinal repeated measurements and
@@ -9,6 +12,12 @@ models) via hierarchical likelihood.
 \usage{
 jmfit(jm, data, jm2 = NULL, data2 = NULL, Maxiter = 200,
   exact.deriv = getOption("frailtyHL.exact.deriv", FALSE))
+
+\method{print}{jmfit}(x, digits = 5, ...)
+
+\method{summary}{jmfit}(object, ...)
+
+\method{print}{summary.jmfit}(x, digits = 5, ...)
 }
 \arguments{
   \item{jm}{A \code{jointmodeling} object (for bivariate frailty models) or a list of
@@ -28,6 +37,10 @@ exact implicit PREML profile derivatives (\eqn{dW_{\mathrm{surv}}^*/d\gamma_k} a
 \eqn{d\hat{\tau}/d\psi}; \code{ISS-M2.4-001}, \code{ISS-M2.4-002}). Defaults to
 \code{FALSE} for backward compatibility with \code{v2.3}--\code{v2.5.0}
 monograph estimates.}
+  \item{x}{An object of class \code{"jmfit"} or \code{"summary.jmfit"}.}
+  \item{object}{An object of class \code{"jmfit"}.}
+  \item{digits}{Number of decimal digits used when printing estimates (default \code{5}).}
+  \item{...}{Further arguments passed to or from other methods.}
 }
 \details{
 Survival submodels inside \code{jmfit()} require \code{RespDist = "FM"} and
@@ -45,7 +58,7 @@ See \code{system.file("ERRATA.md", package = "frailtynew3")} for Chapter 9 and
 Ha and Lee (2021) errata (\code{ISS-M2.4-010}, \code{ERR-JM-001..005}).
 }
 \value{
-A named list containing:
+An object of class \code{"jmfit"} (a named list) containing:
 \item{F.Est}{Matrix of fixed-effect parameter estimates, standard errors, t-values, and p-values across submodels.}
 \item{D.Est}{Matrix (or vector) of dispersion, frailty variance, and association parameter estimates.}
 \item{V.Est}{Estimated shared subject-level random effects.}
@@ -54,6 +67,9 @@ A named list containing:
 \item{iter}{Number of iterations performed.}
 \item{convergence}{Final parameter-change convergence norm.}
 \item{converged}{Logical flag indicating whether convergence was achieved within \code{Maxiter}.}
+\item{model}{Character string describing the joint model family.}
+\item{formulas}{Named list of submodel formulas.}
+\item{submodel_p}{Named integer vector giving the number of fixed effects in each submodel.}
 }
 \references{
 Ha, I. D., Noh, M. and Lee, Y. (2017). H-likelihood approach for joint modelling of

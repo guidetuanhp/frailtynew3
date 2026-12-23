@@ -132,8 +132,9 @@ fhl_mlm_prepare <- function(formula, data, bars, allow_all_censored = FALSE) {
   if (ncol(x_mat) < 1L) {
     stop("mlmfit requires at least one fixed-effect predictor or intercept (pp >= 1)")
   }
+  x_names <- colnames(x_mat)
   has_icpt <- isTRUE(attr(mt_fix, "intercept") == 1L) ||
-    (!is.null(colnames(x_mat)) && length(colnames(x_mat)) >= 1L && identical(colnames(x_mat)[1L], "(Intercept)"))
+    (!is.null(x_names) && length(x_names) >= 1L && identical(x_names[1L], "(Intercept)"))
   dimnames(x_mat) <- NULL
   storage.mode(x_mat) <- "double"
   if (allow_all_censored) {
@@ -170,6 +171,7 @@ fhl_mlm_prepare <- function(formula, data, bars, allow_all_censored = FALSE) {
     return(list(
       y = log(as.double(y_time)),
       x_mat = x_mat,
+      x_names = x_names,
       has_icpt = has_icpt,
       delta = delta_vec,
       intercept_only = TRUE,
@@ -206,6 +208,7 @@ fhl_mlm_prepare <- function(formula, data, bars, allow_all_censored = FALSE) {
   list(
     y = log(as.double(y_time)),
     x_mat = x_mat,
+    x_names = x_names,
     has_icpt = has_icpt,
     delta = delta_vec,
     intercept_only = FALSE,
@@ -214,7 +217,8 @@ fhl_mlm_prepare <- function(formula, data, bars, allow_all_censored = FALSE) {
   )
 }
 
-fhl_format_aft_result <- function(beta_h, se_beh, v_h, d_est, d_names, i, convergence) {
+fhl_format_aft_result <- function(beta_h, se_beh, v_h, d_est, d_names, i, convergence,
+                                  formula = NULL, x_names = NULL) {
   t_value <- beta_h / se_beh
   p_value <- 2 * (1 - pnorm(abs(t_value)))
   converged_flag <- is.finite(convergence) && (convergence <= 1e-6)
@@ -232,6 +236,10 @@ fhl_format_aft_result <- function(beta_h, se_beh, v_h, d_est, d_names, i, conver
   }
 
   F.Est <- cbind(beta_h = beta_h, se_beh = se_beh, t_value = t_value, p_value = p_value)
+  colnames(F.Est) <- c("Estimate", "Std. Error", "t_value", "p_value")
+  if (!is.null(x_names) && length(x_names) == nrow(F.Est)) {
+    rownames(F.Est) <- x_names
+  }
   D.Est <- d_est
   colnames(D.Est) <- d_names
   V.Est <- as.vector(v_h)
@@ -239,19 +247,18 @@ fhl_format_aft_result <- function(beta_h, se_beh, v_h, d_est, d_names, i, conver
     F.Est = F.Est,
     D.Est = D.Est,
     V.Est = V.Est,
+    Method = "HL(0,1)",
+    formula = formula,
     iter = i,
     convergence = convergence,
     converged = converged_flag
   )
+  class(ress1) <- "mlmfit"
 
   print("Estimates for fixed effects")
-  print_mat1 <- ress1$F.Est
-  colnames(print_mat1) <- c("Estimate", "Std. Error", "t_value", "p_value")
-  print(round(print_mat1, digits = 5))
+  print(round(ress1$F.Est, digits = 5))
   print("Estimates for dispersion parameters")
-  print_mat2 <- ress1$D.Est
-  colnames(print_mat2) <- d_names
-  print(round(print_mat2, digits = 5))
+  print(round(ress1$D.Est, digits = 5))
   ress1
 }
 
@@ -268,21 +275,26 @@ fhl_mlm_check_rank <- function(prep, fn_name = "mlmfit") {
   )
 }
 
-fhl_mlmfit_hl11_dispatch <- function(prep, nrand, Maxiter) {
+fhl_mlmfit_hl11_dispatch <- function(prep, nrand, Maxiter, formula = NULL) {
   pp <- ncol(prep$x_mat)
   qq <- sum(prep$qq_vec)
   d_names <- if (nrand == 1L) c("alpha_h", "phi_h") else c("alpha1_h", "alpha2_h", "phi_h")
+  x_names <- prep$x_names
 
   make_fail <- function(reason) {
     warning(reason)
     se_na <- rep(NA_real_, pp)
     F.Est <- cbind(beta_h = se_na, se_beh = se_na, t_value = se_na, p_value = se_na)
+    colnames(F.Est) <- c("Estimate", "Std. Error", "t_value", "p_value")
+    if (!is.null(x_names) && length(x_names) == nrow(F.Est)) rownames(F.Est) <- x_names
     D.Est <- if (nrand == 1L) cbind(alpha_h = NA_real_, phi_h = NA_real_) else cbind(alpha1_h = NA_real_, alpha2_h = NA_real_, phi_h = NA_real_)
-    list(
+    out <- list(
       F.Est = F.Est, D.Est = D.Est, V.Est = rep(NA_real_, qq),
-      Method = "HL(1,1)", mord = 1L, dord = 1L,
+      Method = "HL(1,1)", mord = 1L, dord = 1L, formula = formula,
       iter = 0L, convergence = NA_real_, converged = FALSE, status = "NOT_CONVERGED"
     )
+    class(out) <- "mlmfit"
+    out
   }
 
   if (sum(prep$delta) == 0) {
@@ -346,6 +358,8 @@ fhl_mlmfit_hl11_dispatch <- function(prep, nrand, Maxiter) {
   }
 
   F.Est <- cbind(beta_h = beta_h, se_beh = se_beh, t_value = t_value, p_value = p_value)
+  colnames(F.Est) <- c("Estimate", "Std. Error", "t_value", "p_value")
+  if (!is.null(x_names) && length(x_names) == nrow(F.Est)) rownames(F.Est) <- x_names
   D.Est <- if (nrand == 1L) {
     cbind(alpha_h = alpha_vec[1L], phi_h = phi_h)
   } else {
@@ -359,20 +373,18 @@ fhl_mlmfit_hl11_dispatch <- function(prep, nrand, Maxiter) {
   print(conv_val)
   print(paste("status :", status_str))
   print("Estimates for fixed effects")
-  pm1 <- F.Est
-  colnames(pm1) <- c("Estimate", "Std. Error", "t_value", "p_value")
-  print(round(pm1, digits = 5))
+  print(round(F.Est, digits = 5))
   print("Estimates for dispersion parameters")
-  pm2 <- D.Est
-  colnames(pm2) <- d_names
-  print(round(pm2, digits = 5))
+  print(round(D.Est, digits = 5))
 
-  list(
+  out <- list(
     F.Est = F.Est, D.Est = D.Est, V.Est = v_h,
-    Method = "HL(1,1)", mord = 1L, dord = 1L,
+    Method = "HL(1,1)", mord = 1L, dord = 1L, formula = formula,
     iter = iter_done, convergence = conv_val,
     converged = conv_flag, status = status_str
   )
+  class(out) <- "mlmfit"
+  out
 }
 
 # ------------------------------------------------------------------------------
@@ -385,7 +397,7 @@ mlmfit1 <- function(jm1, data_surv, Maxiter = 200, bars = NULL, prep = NULL, mor
   if (is.null(bars)) bars <- expandSlash(findbars(jm1[[3L]][[3L]]))
   if (is.null(prep)) prep <- fhl_mlm_prepare(jm1[[3L]], data_surv, bars, allow_all_censored = (mord == 1L))
   if (mord == 1L) {
-    return(fhl_mlmfit_hl11_dispatch(prep, nrand = 1L, Maxiter = as.integer(Maxiter)))
+    return(fhl_mlmfit_hl11_dispatch(prep, nrand = 1L, Maxiter = as.integer(Maxiter), formula = jm1[[3L]]))
   }
   pp <- ncol(prep$x_mat)
   fhl_mlm_check_rank(prep, fn_name = "mlmfit1")
@@ -403,7 +415,9 @@ mlmfit1 <- function(jm1, data_surv, Maxiter = 200, bars = NULL, prep = NULL, mor
     d_est = cbind(alpha_h = c_fit[[4L]], phi_h = c_fit[[5L]]),
     d_names = c("alpha_h", "phi_h"),
     i = c_fit[[6L]],
-    convergence = c_fit[[7L]]
+    convergence = c_fit[[7L]],
+    formula = jm1[[3L]],
+    x_names = prep$x_names
   )
 }
 
@@ -417,7 +431,7 @@ mlmfit2 <- function(jm1, data_surv, Maxiter = 300, bars = NULL, prep = NULL, mor
   if (is.null(bars)) bars <- expandSlash(findbars(jm1[[3L]][[3L]]))
   if (is.null(prep)) prep <- fhl_mlm_prepare(jm1[[3L]], data_surv, bars, allow_all_censored = (mord == 1L))
   if (mord == 1L) {
-    return(fhl_mlmfit_hl11_dispatch(prep, nrand = 2L, Maxiter = as.integer(Maxiter)))
+    return(fhl_mlmfit_hl11_dispatch(prep, nrand = 2L, Maxiter = as.integer(Maxiter), formula = jm1[[3L]]))
   }
   pp <- ncol(prep$x_mat)
   fhl_mlm_check_rank(prep, fn_name = "mlmfit2")
@@ -438,6 +452,106 @@ mlmfit2 <- function(jm1, data_surv, Maxiter = 300, bars = NULL, prep = NULL, mor
     d_est = cbind(alpha1_h = c_fit[[4L]], alpha2_h = c_fit[[5L]], phi_h = c_fit[[6L]]),
     d_names = c("alpha1_h", "alpha2_h", "phi_h"),
     i = c_fit[[7L]],
-    convergence = c_fit[[8L]]
+    convergence = c_fit[[8L]],
+    formula = jm1[[3L]],
+    x_names = prep$x_names
   )
+}
+
+# ------------------------------------------------------------------------------
+# S3 Print and Summary Methods for mlmfit Objects
+# ------------------------------------------------------------------------------
+print.mlmfit <- function(x, digits = 5, ...) {
+  cat("Accelerated Failure Time (AFT) Random-Effects Model\n")
+  if (!is.null(x$formula)) {
+    cat("Formula: ", paste(deparse(x$formula), collapse = " "), "\n", sep = "")
+  }
+  if (!is.null(x$Method)) cat("Method : ", x$Method, "\n", sep = "")
+  if (!is.null(x$iter)) {
+    st <- if (!is.null(x$status)) x$status else if (isTRUE(x$converged)) "converged" else "did not converge"
+    conv_txt <- if (!is.null(x$convergence) && is.finite(x$convergence)) {
+      paste0(", err = ", format(x$convergence, digits = 4))
+    } else {
+      ""
+    }
+    cat("Iterations: ", as.integer(x$iter), " (", st, conv_txt, ")\n", sep = "")
+  }
+  if (!is.null(x$F.Est)) {
+    cat("\nEstimates for fixed effects:\n")
+    print(round(x$F.Est, digits = digits))
+  }
+  if (!is.null(x$D.Est)) {
+    cat("\nEstimates for dispersion parameters:\n")
+    print(round(x$D.Est, digits = digits))
+  }
+  if (!is.null(x$V.Est) && length(x$V.Est) > 0L) {
+    v_fin <- x$V.Est[is.finite(x$V.Est)]
+    if (length(v_fin) > 0L) {
+      cat(sprintf(
+        "\nRandom effects (V.Est): %d levels (mean = %.*f, sd = %.*f)\n",
+        length(x$V.Est), digits, mean(v_fin), digits, stats::sd(v_fin)
+      ))
+    }
+  }
+  invisible(x)
+}
+
+summary.mlmfit <- function(object, ...) {
+  v_vec <- object$V.Est
+  v_fin <- if (!is.null(v_vec)) v_vec[is.finite(v_vec)] else numeric(0L)
+  v_sum <- if (length(v_fin) > 0L) {
+    c(
+      Min.   = min(v_fin),
+      Median = stats::median(v_fin),
+      Mean   = mean(v_fin),
+      SD     = stats::sd(v_fin),
+      Max.   = max(v_fin)
+    )
+  } else {
+    NULL
+  }
+  ans <- list(
+    formula     = object$formula,
+    Method      = object$Method,
+    status      = object$status,
+    iter        = object$iter,
+    convergence = object$convergence,
+    converged   = object$converged,
+    F.Est       = object$F.Est,
+    D.Est       = object$D.Est,
+    n_levels    = length(v_vec),
+    v_summary   = v_sum
+  )
+  class(ans) <- "summary.mlmfit"
+  ans
+}
+
+print.summary.mlmfit <- function(x, digits = 5, ...) {
+  cat("Accelerated Failure Time (AFT) Random-Effects Model\n")
+  if (!is.null(x$formula)) {
+    cat("Formula: ", paste(deparse(x$formula), collapse = " "), "\n", sep = "")
+  }
+  if (!is.null(x$Method)) cat("Method : ", x$Method, "\n", sep = "")
+  if (!is.null(x$iter)) {
+    st <- if (!is.null(x$status)) x$status else if (isTRUE(x$converged)) "converged" else "did not converge"
+    conv_txt <- if (!is.null(x$convergence) && is.finite(x$convergence)) {
+      paste0(", err = ", format(x$convergence, digits = 4))
+    } else {
+      ""
+    }
+    cat("Iterations: ", as.integer(x$iter), " (", st, conv_txt, ")\n", sep = "")
+  }
+  if (!is.null(x$F.Est)) {
+    cat("\nEstimates for fixed effects:\n")
+    print(round(x$F.Est, digits = digits))
+  }
+  if (!is.null(x$D.Est)) {
+    cat("\nEstimates for dispersion parameters:\n")
+    print(round(x$D.Est, digits = digits))
+  }
+  if (!is.null(x$v_summary)) {
+    cat(sprintf("\nRandom effects (V.Est, %d levels):\n", as.integer(x$n_levels)))
+    print(round(x$v_summary, digits = digits))
+  }
+  invisible(x)
 }
