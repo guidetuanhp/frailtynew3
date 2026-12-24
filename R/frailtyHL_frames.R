@@ -22,7 +22,13 @@ FrailtyFrames <-
     fixed.form <- nobars(formula)
     if (!inherits(fixed.form, "formula"))
       fixed.form <- stats::as.formula(substitute(foo ~ 1, list(foo = fixed.form)), env = environment(formula))
-    environment(fixed.form) <- environment(frame.form) <- environment(formula)
+    form_env <- environment(formula)
+    if (isTRUE(allow_strata) && is.environment(form_env) &&
+        !exists("strata", envir = form_env, mode = "function", inherits = TRUE)) {
+      form_env <- new.env(parent = form_env)
+      form_env$strata <- survival::strata
+    }
+    environment(fixed.form) <- environment(frame.form) <- form_env
     mf$formula <- frame.form
     mf$drop.unused.levels <- TRUE
     mf[[1]] <- as.name("model.frame")
@@ -31,7 +37,7 @@ FrailtyFrames <-
     if (is.null(eval_env)) {
       eval_env <- if (sys.nframe() >= 2L) parent.frame(2L) else parent.frame()
     }
-    mf <- tryCatch(eval(mf, eval_env), error = function(e) eval(mf, environment(formula)))
+    mf <- tryCatch(eval(mf, eval_env), error = function(e) eval(mf, form_env))
     Y <- model.response(mf, "any")
     if (length(dim(Y)) == 1) {
       nm <- rownames(Y)
@@ -49,6 +55,7 @@ FrailtyFrames <-
       terms(fixed.form, specials = sp_arg)
     }
     strata_vec <- NULL
+    drop_assign <- integer(0)
     if (isTRUE(allow_strata) && !is.null(attr(mt, "specials")$strata)) {
       unt <- survival::untangle.specials(mt, "strata", 1L)
       if (length(unt$vars) == 1L) {
@@ -61,12 +68,26 @@ FrailtyFrames <-
       }
       strata_vec <- droplevels(as.factor(strata_vec))
       if (length(unt$terms) > 0L) {
-        mt <- mt[-unt$terms]
+        fac <- attr(mt, "factors")
+        ord <- attr(mt, "order")
+        has_int <- any(vapply(unt$vars, function(v) {
+          v %in% rownames(fac) && any(ord[fac[v, ] > 0L] > 1L)
+        }, logical(1L)))
+        if (has_int) {
+          drop_assign <- unt$terms
+        } else {
+          mt <- mt[-unt$terms]
+        }
       }
     }
     X <- if (!is.empty.model(mt))
       model.matrix(mt, mf, contrasts)
     else matrix(, NROW(Y), 0)
+    if (length(drop_assign) > 0L && ncol(X) > 0L) {
+      keep <- !(attr(X, "assign") %in% drop_assign)
+      X <- X[, keep, drop = FALSE]
+      mt <- mt[-drop_assign]
+    }
     storage.mode(X) <- "double"
     fixef <- numeric(ncol(X))
     names(fixef) <- colnames(X)
@@ -370,57 +391,6 @@ fhl_make_data <-
     )
     res
   }
-
-fhl_build_event_strata <- function(subj_fac, y, L0, leftT, max_strata = NULL) {
-  n <- length(subj_fac)
-  g_int <- as.integer(subj_fac)
-  if (isTRUE(leftT == 1L)) {
-    o_ev <- order(g_int, L0[, 1L], y[, 1L], seq_len(n))
-    ev_ord <- integer(n)
-    ev_ord[o_ev] <- as.integer(stats::ave(seq_len(n), g_int[o_ev], FUN = seq_along))
-  } else {
-    ev_ord <- as.integer(stats::ave(seq_len(n), g_int, FUN = seq_along))
-  }
-  max_ev <- max(ev_ord)
-  if (!is.null(max_strata) && max_ev > max_strata) {
-    ev_cap <- pmin(ev_ord, as.integer(max_strata))
-    levs <- c(paste0("Event ", seq_len(max_strata - 1L)), paste0("Event ", max_strata, "+"))
-    strata_vec <- factor(ev_cap, levels = seq_len(max_strata), labels = levs)
-  } else {
-    levs <- paste0("Event ", seq_len(max_ev))
-    strata_vec <- factor(ev_ord, levels = seq_len(max_ev), labels = levs)
-  }
-  strata_vec <- droplevels(strata_vec)
-  if (nlevels(strata_vec) < 2L) {
-    warning(
-      "strata.event produced only 1 stratum (each cluster has at most 1 observation); fitting unstratified model",
-      call. = FALSE
-    )
-  }
-  strata_vec
-}
-
-fhl_expand_x_by_strata <- function(x, namesX, strata_vec) {
-  p <- ncol(x)
-  S <- nlevels(strata_vec)
-  if (is.null(p) || p == 0L || S < 2L) {
-    return(list(x = x, namesX = namesX))
-  }
-  n <- nrow(x)
-  levs <- levels(strata_vec)
-  s_int <- as.integer(strata_vec)
-  x_exp <- matrix(0.0, nrow = n, ncol = p * S)
-  names_exp <- character(p * S)
-  for (s in seq_len(S)) {
-    idx_s <- which(s_int == s)
-    col_idx <- ((s - 1L) * p + 1L):(s * p)
-    if (length(idx_s) > 0L) {
-      x_exp[idx_s, col_idx] <- x[idx_s, , drop = FALSE]
-    }
-    names_exp[col_idx] <- paste0(namesX, " [", levs[s], "]")
-  }
-  list(x = x_exp, namesX = names_exp)
-}
 
 fhl_normalize_strata_calls <- function(formula) {
   bars <- expandSlash(findbars(formula[[3L]]))

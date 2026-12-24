@@ -3,7 +3,7 @@ importFrom("stats", "as.formula", "is.empty.model", "model.extract",
            "model.weights", "pchisq", "pnorm", "qnorm", "terms")
 importFrom("methods", "as", "is", "validObject")
 importFrom("Matrix", "drop0", "t")
-importFrom("survival", "coxph")
+importFrom("survival", "coxph", "strata", "untangle.specials")
 importFrom("cmprsk", "crr")
 export("frailtyHL", "jointmodeling", "hlike.frailty", "jmfit",
        "frailty.vs", "mlmfit", "CmpRsk", "summary.frailtyHL")

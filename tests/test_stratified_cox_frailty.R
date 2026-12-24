@@ -272,117 +272,261 @@ err_re <- tryCatch(
 stopifnot(is.character(err_re), grepl("strata", err_re))
 
 # ==============================================================================
-# 4. Automatic event-order stratification: strata.event = "common" / "specific"
-#    and max.strata, plus formula interactions x:strata(s)
+# 4. survival::coxph-standard strata() formulas: common beta, direct specific
+#    beta_j, contrast-coded '*' (numeric & factor), mixed specs, LTRC, and
+#    detached survival package resolution
 # ==============================================================================
-kidney_rec <- kidney
-kidney_rec$recur <- ave(seq_len(nrow(kidney_rec)), kidney_rec$id, FUN = seq_along)
+kidney_ev <- kidney
+kidney_ev$event_num <- ave(seq_len(nrow(kidney_ev)), kidney_ev$id, FUN = seq_along)
+kidney_ev$event <- factor(kidney_ev$event_num)
+kidney_ev$disease <- factor(kidney_ev$disease)
 
-# 4a. strata.event = "common" matches manual strata(recur) exactly (Normal & Gamma)
-for (dist in c("Normal", "Gamma")) {
-  invisible(capture.output({
-    f_auto_c <- frailtyHL(
-      Surv(time, status) ~ sex + age + (1 | id),
-      data = kidney, RandDist = dist, mord = 0, dord = 1,
-      strata.event = "common"
-    )
-    f_man_c <- frailtyHL(
-      Surv(time, status) ~ sex + age + strata(recur) + (1 | id),
-      data = kidney_rec, RandDist = dist, mord = 0, dord = 1
-    )
-  }))
-  stopifnot(
-    identical(unname(f_auto_c$convergence), "converged"),
-    identical(f_auto_c$nstrata, 2L),
-    identical(f_auto_c$strata_levels, c("Event 1", "Event 2")),
-    identical(f_auto_c$strata_event, "common")
-  )
-  assert_close(f_auto_c$FixCoef, f_man_c$FixCoef, tol = 1e-12, label = paste0("auto_common_fix_", dist))
-  assert_close(f_auto_c$RandCoef, f_man_c$RandCoef, tol = 1e-12, label = paste0("auto_common_rand_", dist))
-  assert_close(f_auto_c$aic, f_man_c$aic, tol = 1e-12, label = paste0("auto_common_aic_", dist))
-}
-
-# 4b. strata.event = "specific" matches manual (sex + age):strata(recur) & coxph
-cx_spec <- coxph(
-  Surv(time, status) ~ (sex + age):strata(recur),
-  data = kidney_rec, ties = "breslow"
+# 4a. Stratified common beta: age + sex + strata(event) + (1 | id)
+cx_ev_common <- coxph(
+  Surv(time, status) ~ age + sex + strata(event),
+  data = kidney_ev, ties = "breslow"
 )
-# Reorder coxph coefficients from covariate-major (sex1, sex2, age1, age2)
-# to stratum-major (sex1, age1, sex2, age2)
-ord_sm <- c(1L, 3L, 2L, 4L)
 invisible(capture.output(
-  f_spec_cox <- frailtyHL(
-    Surv(time, status) ~ sex + age + (1 | id),
-    data = kidney, RandDist = "Normal", varfixed = TRUE, varinit = 0,
-    strata.event = "specific"
+  f_ev_common_cox <- frailtyHL(
+    Surv(time, status) ~ age + sex + strata(event) + (1 | id),
+    data = kidney_ev, RandDist = "Normal", varfixed = TRUE, varinit = 0
   )
 ))
 stopifnot(
-  identical(unname(f_spec_cox$convergence), "converged"),
-  identical(f_spec_cox$nstrata, 2L),
-  identical(rownames(f_spec_cox$FixCoef), c("sex [Event 1]", "age [Event 1]", "sex [Event 2]", "age [Event 2]"))
+  identical(unname(f_ev_common_cox$convergence), "converged"),
+  identical(f_ev_common_cox$nstrata, 2L),
+  identical(f_ev_common_cox$strata_levels, c("1", "2"))
 )
-assert_close(f_spec_cox$FixCoef[, "Estimate"], coef(cx_spec)[ord_sm], tol = 1e-7, label = "auto_spec_cox_beta")
-assert_close(f_spec_cox$FixCoef[, "Std. Error"], sqrt(diag(vcov(cx_spec)))[ord_sm], tol = 1e-7, label = "auto_spec_cox_se")
+assert_close(f_ev_common_cox$FixCoef[, "Estimate"], coef(cx_ev_common), tol = 1e-7, label = "ev_common_cox_beta")
+assert_close(f_ev_common_cox$FixCoef[, "Std. Error"], sqrt(diag(vcov(cx_ev_common))), tol = 1e-7, label = "ev_common_cox_se")
 
-# Normal & Gamma across HL orders for strata.event = "specific"
-for (dist in c("Normal", "Gamma")) {
-  invisible(capture.output({
-    f_auto_s <- frailtyHL(
-      Surv(time, status) ~ sex + age + (1 | id),
-      data = kidney, RandDist = dist, mord = 0, dord = 1,
-      strata.event = "specific"
+for (spec in list(
+  list(dist = "Normal", mo = 0L, do = 1L),
+  list(dist = "Normal", mo = 1L, do = 1L),
+  list(dist = "Gamma",  mo = 0L, do = 1L),
+  list(dist = "Gamma",  mo = 1L, do = 2L)
+)) {
+  invisible(capture.output(
+    f_ev_c <- frailtyHL(
+      Surv(time, status) ~ age + sex + strata(event) + (1 | id),
+      data = kidney_ev, RandDist = spec$dist, mord = spec$mo, dord = spec$do
     )
-    f_man_s <- frailtyHL(
-      Surv(time, status) ~ (sex + age):strata(recur) + (1 | id),
-      data = kidney_rec, RandDist = dist, mord = 0, dord = 1
-    )
-  }))
+  ))
   stopifnot(
-    identical(unname(f_auto_s$convergence), "converged"),
-    identical(f_auto_s$strata_event, "specific")
+    identical(unname(f_ev_c$convergence), "converged"),
+    identical(f_ev_c$nstrata, 2L),
+    all(is.finite(f_ev_c$FixCoef)),
+    all(is.finite(f_ev_c$RandCoef))
   )
-  assert_close(f_auto_s$FixCoef, f_man_s$FixCoef[ord_sm, , drop = FALSE], tol = 1e-12, label = paste0("auto_spec_fix_", dist))
-  assert_close(f_auto_s$RandCoef, f_man_s$RandCoef, tol = 1e-12, label = paste0("auto_spec_rand_", dist))
-  assert_close(f_auto_s$aic, f_man_s$aic, tol = 1e-12, label = paste0("auto_spec_aic_", dist))
 }
-
-# 4c. LTRC + max.strata = 2 + shuffled rows + 2-RE multilevel on cgd
-set.seed(42)
-cgd_shuf <- cgd[sample.int(nrow(cgd)), ]
-invisible(capture.output({
-  f_cgd_orig <- frailtyHL(
-    Surv(tstart, tstop, status) ~ treat + (1 | center) + (1 | id),
-    data = cgd, RandDist = "Normal", mord = 0, dord = 1,
-    strata.event = "specific", max.strata = 2
+invisible(capture.output(
+  f_ev_common_norm <- frailtyHL(
+    Surv(time, status) ~ age + sex + strata(event) + (1 | id),
+    data = kidney_ev, RandDist = "Normal", mord = 0, dord = 1
   )
-  f_cgd_shuf <- frailtyHL(
-    Surv(tstart, tstop, status) ~ treat + (1 | center) + (1 | id),
-    data = cgd_shuf, RandDist = "Normal", mord = 0, dord = 1,
-    strata.event = "specific", max.strata = 2
+))
+
+# 4b. Direct stratum-specific beta_j:
+#     age:event + sex:event + strata(event) vs (age + sex):strata(event)
+#     and numeric (age + sex):strata(event_num)
+cx_ev_spec <- coxph(
+  Surv(time, status) ~ age:event + sex:event + strata(event),
+  data = kidney_ev, ties = "breslow"
+)
+invisible(capture.output({
+  f_ev_spec_cox <- frailtyHL(
+    Surv(time, status) ~ age:event + sex:event + strata(event) + (1 | id),
+    data = kidney_ev, RandDist = "Normal", varfixed = TRUE, varinit = 0
+  )
+  f_ev_spec_str_cox <- frailtyHL(
+    Surv(time, status) ~ (age + sex):strata(event) + (1 | id),
+    data = kidney_ev, RandDist = "Normal", varfixed = TRUE, varinit = 0
   )
 }))
 stopifnot(
-  identical(unname(f_cgd_orig$convergence), "converged"),
-  identical(f_cgd_orig$nstrata, 2L),
-  identical(f_cgd_orig$strata_levels, c("Event 1", "Event 2+")),
-  identical(rownames(f_cgd_orig$FixCoef), c("treatrIFN-g [Event 1]", "treatrIFN-g [Event 2+]"))
+  identical(unname(f_ev_spec_cox$convergence), "converged"),
+  identical(f_ev_spec_cox$nstrata, 2L)
 )
-assert_close(f_cgd_orig$FixCoef, f_cgd_shuf$FixCoef, tol = 1e-10, label = "cgd_ltrc_shuf_fix")
-assert_close(f_cgd_orig$RandCoef, f_cgd_shuf$RandCoef, tol = 1e-10, label = "cgd_ltrc_shuf_rand")
+assert_close(f_ev_spec_cox$FixCoef[, "Estimate"], coef(cx_ev_spec), tol = 1e-7, label = "ev_spec_cox_beta")
+assert_close(f_ev_spec_cox$FixCoef[, "Std. Error"], sqrt(diag(vcov(cx_ev_spec))), tol = 1e-7, label = "ev_spec_cox_se")
+assert_close(f_ev_spec_str_cox$FixCoef[, "Estimate"], coef(cx_ev_spec), tol = 1e-7, label = "ev_spec_str_cox_beta")
+assert_close(f_ev_spec_str_cox$FixCoef[, "Std. Error"], sqrt(diag(vcov(cx_ev_spec))), tol = 1e-7, label = "ev_spec_str_cox_se")
 
-# 4d. Validation checks for strata.event and max.strata
-err_conflict <- tryCatch(
-  frailtyHL(Surv(time, status) ~ age + strata(sex) + (1 | id), kidney, strata.event = "specific"),
+for (spec in list(
+  list(dist = "Normal", mo = 0L, do = 1L),
+  list(dist = "Gamma",  mo = 0L, do = 1L),
+  list(dist = "Gamma",  mo = 1L, do = 2L)
+)) {
+  lbl <- paste0(spec$dist, "_", spec$mo, spec$do)
+  invisible(capture.output({
+    f_ev_f <- frailtyHL(
+      Surv(time, status) ~ age:event + sex:event + strata(event) + (1 | id),
+      data = kidney_ev, RandDist = spec$dist, mord = spec$mo, dord = spec$do
+    )
+    f_ev_s <- frailtyHL(
+      Surv(time, status) ~ (age + sex):strata(event) + (1 | id),
+      data = kidney_ev, RandDist = spec$dist, mord = spec$mo, dord = spec$do
+    )
+    f_ev_num <- frailtyHL(
+      Surv(time, status) ~ (age + sex):strata(event_num) + (1 | id),
+      data = kidney_ev, RandDist = spec$dist, mord = spec$mo, dord = spec$do
+    )
+  }))
+  stopifnot(
+    identical(unname(f_ev_f$convergence), "converged"),
+    identical(unname(f_ev_s$convergence), "converged"),
+    identical(unname(f_ev_num$convergence), "converged")
+  )
+  assert_close(f_ev_f$FixCoef, f_ev_s$FixCoef, tol = 1e-12, label = paste0("ev_spec_fix_", lbl))
+  assert_close(f_ev_f$RandCoef, f_ev_s$RandCoef, tol = 1e-12, label = paste0("ev_spec_rand_", lbl))
+  assert_close(f_ev_f$aic, f_ev_s$aic, tol = 1e-12, label = paste0("ev_spec_aic_", lbl))
+  assert_close(f_ev_f$FixCoef, f_ev_num$FixCoef, tol = 1e-12, label = paste0("ev_spec_num_fix_", lbl))
+  assert_close(f_ev_f$RandCoef, f_ev_num$RandCoef, tol = 1e-12, label = paste0("ev_spec_num_rand_", lbl))
+  if (spec$dist == "Normal" && spec$mo == 0L) {
+    f_ev_spec_norm <- f_ev_f
+    f_ev_spec_str_norm <- f_ev_s
+  }
+  if (spec$dist == "Gamma" && spec$mo == 1L && spec$do == 2L) {
+    f_ev_spec_gam <- f_ev_f
+  }
+}
+
+# 4c. Contrast coding '*' (numeric & factor covariates) and mixed models
+#     (regression tests for FrailtyFrames() strata-interaction column drop)
+cx_star_num <- coxph(
+  Surv(time, status) ~ (age + sex) * strata(event),
+  data = kidney_ev, ties = "breslow"
+)
+invisible(capture.output(
+  f_star_num_cox <- frailtyHL(
+    Surv(time, status) ~ (age + sex) * strata(event) + (1 | id),
+    data = kidney_ev, RandDist = "Normal", varfixed = TRUE, varinit = 0
+  )
+))
+stopifnot(identical(unname(f_star_num_cox$convergence), "converged"))
+assert_close(f_star_num_cox$FixCoef[, "Estimate"], coef(cx_star_num), tol = 1e-7, label = "star_num_cox_beta")
+assert_close(f_star_num_cox$FixCoef[, "Std. Error"], sqrt(diag(vcov(cx_star_num))), tol = 1e-7, label = "star_num_cox_se")
+
+# Factor-by-strata interaction: age + disease * strata(event) + (1 | id)
+cx_star_fac <- coxph(
+  Surv(time, status) ~ age + disease * strata(event),
+  data = kidney_ev, ties = "breslow"
+)
+invisible(capture.output(
+  f_star_fac_cox <- frailtyHL(
+    Surv(time, status) ~ age + disease * strata(event) + (1 | id),
+    data = kidney_ev, RandDist = "Normal", varfixed = TRUE, varinit = 0
+  )
+))
+stopifnot(
+  identical(unname(f_star_fac_cox$convergence), "converged"),
+  identical(f_star_fac_cox$p, length(coef(cx_star_fac))),
+  identical(rownames(f_star_fac_cox$FixCoef), names(coef(cx_star_fac)))
+)
+assert_close(f_star_fac_cox$FixCoef[, "Estimate"], coef(cx_star_fac), tol = 1e-7, label = "star_fac_cox_beta")
+assert_close(f_star_fac_cox$FixCoef[, "Std. Error"], sqrt(diag(vcov(cx_star_fac))), tol = 1e-7, label = "star_fac_cox_se")
+
+for (dist in c("Normal", "Gamma")) {
+  invisible(capture.output(
+    f_star_fac <- frailtyHL(
+      Surv(time, status) ~ age + disease * strata(event) + (1 | id),
+      data = kidney_ev, RandDist = dist, mord = 0, dord = 1
+    )
+  ))
+  stopifnot(
+    identical(unname(f_star_fac$convergence), "converged"),
+    identical(f_star_fac$nstrata, 2L),
+    all(is.finite(f_star_fac$FixCoef)),
+    all(is.finite(f_star_fac$RandCoef))
+  )
+}
+
+# Mixed specification: common age + stratum-specific sex
+cx_mixed <- coxph(
+  Surv(time, status) ~ age + sex * strata(event),
+  data = kidney_ev, ties = "breslow"
+)
+invisible(capture.output(
+  f_mixed_cox <- frailtyHL(
+    Surv(time, status) ~ age + sex * strata(event) + (1 | id),
+    data = kidney_ev, RandDist = "Normal", varfixed = TRUE, varinit = 0
+  )
+))
+stopifnot(identical(unname(f_mixed_cox$convergence), "converged"))
+assert_close(f_mixed_cox$FixCoef[, "Estimate"], coef(cx_mixed), tol = 1e-7, label = "mixed_cox_beta")
+assert_close(f_mixed_cox$FixCoef[, "Std. Error"], sqrt(diag(vcov(cx_mixed))), tol = 1e-7, label = "mixed_cox_se")
+
+# 4d. Rank-deficiency rejection & namespace-qualified survival::strata()
+err_bare_star <- tryCatch(
+  frailtyHL(Surv(time, status) ~ age * event + strata(event) + (1 | id), kidney_ev),
   error = function(e) conditionMessage(e)
 )
-stopifnot(is.character(err_conflict), grepl("Cannot combine explicit 'strata\\(\\)'", err_conflict))
+stopifnot(is.character(err_bare_star), grepl("collinear with strata|rank deficient", err_bare_star))
 
-err_bad_ms <- tryCatch(
-  frailtyHL(Surv(time, status) ~ sex + age + (1 | id), kidney, strata.event = "specific", max.strata = 1),
+err_fac_colon <- tryCatch(
+  frailtyHL(Surv(time, status) ~ disease:strata(event) + (1 | id), kidney_ev),
   error = function(e) conditionMessage(e)
 )
-stopifnot(is.character(err_bad_ms), grepl("max.strata", err_bad_ms))
+stopifnot(is.character(err_fac_colon), grepl("collinear with strata|rank deficient", err_fac_colon))
+
+invisible(capture.output(
+  f_ns_strata <- frailtyHL(
+    Surv(time, status) ~ age + sex + survival::strata(event) + (1 | id),
+    data = kidney_ev, RandDist = "Normal", mord = 0, dord = 1
+  )
+))
+assert_close(f_ns_strata$FixCoef, f_ev_common_norm$FixCoef, tol = 1e-12, label = "ns_strata_fix")
+assert_close(f_ns_strata$RandCoef, f_ev_common_norm$RandCoef, tol = 1e-12, label = "ns_strata_rand")
+
+# 4e. LTRC + shuffled rows + 2-RE multilevel + capped event-order strata on cgd
+cgd_ev <- cgd
+ord_cgd <- order(cgd_ev$id, cgd_ev$tstart, cgd_ev$tstop)
+ev_ord <- integer(nrow(cgd_ev))
+ev_ord[ord_cgd] <- ave(seq_len(nrow(cgd_ev)), cgd_ev$id[ord_cgd], FUN = seq_along)
+cgd_ev$event <- factor(pmin(ev_ord, 2L), levels = 1:2, labels = c("1", "2+"))
+
+set.seed(42)
+cgd_ev_shuf <- cgd_ev[sample.int(nrow(cgd_ev)), ]
+invisible(capture.output({
+  f_cgd_ev_orig <- frailtyHL(
+    Surv(tstart, tstop, status) ~ treat * strata(event) + (1 | center) + (1 | id),
+    data = cgd_ev, RandDist = "Normal", mord = 0, dord = 1
+  )
+  f_cgd_ev_shuf <- frailtyHL(
+    Surv(tstart, tstop, status) ~ treat * strata(event) + (1 | center) + (1 | id),
+    data = cgd_ev_shuf, RandDist = "Normal", mord = 0, dord = 1
+  )
+}))
+stopifnot(
+  identical(unname(f_cgd_ev_orig$convergence), "converged"),
+  identical(f_cgd_ev_orig$nstrata, 2L),
+  identical(f_cgd_ev_orig$strata_levels, c("1", "2+"))
+)
+assert_close(f_cgd_ev_orig$FixCoef, f_cgd_ev_shuf$FixCoef, tol = 1e-10, label = "cgd_ltrc_shuf_fix")
+assert_close(f_cgd_ev_orig$RandCoef, f_cgd_ev_shuf$RandCoef, tol = 1e-10, label = "cgd_ltrc_shuf_rand")
+
+# 4f. frailtynew3::frailtyHL(... + strata(event)) works without library(survival)
+local({
+  tf <- tempfile(fileext = ".R")
+  on.exit(unlink(tf), add = TRUE)
+  lib_expr <- paste(deparse(.libPaths()), collapse = "")
+  writeLines(c(
+    sprintf(".libPaths(%s)", lib_expr),
+    'stopifnot(!("package:survival" %in% search()))',
+    'data(kidney, package = "frailtynew3")',
+    'dat <- transform(kidney, event = factor(ave(seq_len(nrow(kidney)), id, FUN = seq_along)), disease = factor(disease))',
+    'f1 <- frailtynew3::frailtyHL(survival::Surv(time, status) ~ age + sex + strata(event) + (1 | id), data = dat, RandDist = "Normal", mord = 0, dord = 1)',
+    'f2 <- frailtynew3::frailtyHL(survival::Surv(time, status) ~ age + disease * strata(event) + (1 | id), data = dat, RandDist = "Normal", mord = 0, dord = 1)',
+    'stopifnot(identical(unname(f1$convergence), "converged"), identical(f1$nstrata, 2L))',
+    'stopifnot(identical(unname(f2$convergence), "converged"), identical(f2$nstrata, 2L), identical(f2$p, 7L))'
+  ), tf)
+  rscript_bin <- file.path(R.home("bin"), "Rscript")
+  out_sub <- system2(rscript_bin, c("--vanilla", tf), stdout = TRUE, stderr = TRUE)
+  rc_sub <- attr(out_sub, "status")
+  if (!is.null(rc_sub) && rc_sub != 0L) {
+    stop("Detached survival strata() subprocess failed:\n", paste(out_sub, collapse = "\n"))
+  }
+})
 
 # ==============================================================================
 # 5. Baseline hazard ($baseline) verification across unstratified, stratified,
@@ -446,16 +590,85 @@ for (s in unique(f_cgd$baseline$stratum)) {
 }
 
 # 5d. Shuffled LTRC data produces identical baseline
-assert_close(f_cgd_orig$baseline$hazard, f_cgd_shuf$baseline$hazard, tol = 1e-10, label = "cgd_shuf_bh_haz")
-assert_close(f_cgd_orig$baseline$cumhaz, f_cgd_shuf$baseline$cumhaz, tol = 1e-10, label = "cgd_shuf_bh_cum")
-stopifnot(identical(f_cgd_orig$baseline$stratum, f_cgd_shuf$baseline$stratum))
+assert_close(f_cgd_ev_orig$baseline$hazard, f_cgd_ev_shuf$baseline$hazard, tol = 1e-10, label = "cgd_shuf_bh_haz")
+assert_close(f_cgd_ev_orig$baseline$cumhaz, f_cgd_ev_shuf$baseline$cumhaz, tol = 1e-10, label = "cgd_shuf_bh_cum")
+stopifnot(identical(f_cgd_ev_orig$baseline$stratum, f_cgd_ev_shuf$baseline$stratum))
 
-# 5e. Positive frailty variance: Normal, Gamma, AR(1), p = 0, and auto strata.event
-check_baseline_schema(f_auto_c$baseline, expected_strata = c("Event 1", "Event 2"))
-check_baseline_schema(f_auto_s$baseline, expected_strata = c("Event 1", "Event 2"))
+# 5e. Stratified event-order Cox limit matches basehaz, plus positive frailty baselines
+bh_ev_common <- basehaz(cx_ev_common, centered = FALSE)
+check_baseline_schema(f_ev_common_cox$baseline, expected_strata = c("1", "2"))
+for (s in unique(f_ev_common_cox$baseline$stratum)) {
+  sub_f <- f_ev_common_cox$baseline[f_ev_common_cox$baseline$stratum == s, ]
+  sub_c <- bh_ev_common[as.character(bh_ev_common$strata) == s & bh_ev_common$time %in% sub_f$time, ]
+  assert_close(sub_f$time, sub_c$time, tol = 1e-12, label = paste0("ev_common_bh_time_", s))
+  assert_close(sub_f$cumhaz, sub_c$hazard, tol = 1e-7, label = paste0("ev_common_bh_cumhaz_", s))
+}
+check_baseline_schema(f_ev_common_norm$baseline, expected_strata = c("1", "2"))
+check_baseline_schema(f_ev_spec_norm$baseline, expected_strata = c("1", "2"))
+check_baseline_schema(f_ev_spec_gam$baseline, expected_strata = c("1", "2"))
 check_baseline_schema(f_ar1_str$baseline, expected_strata = c("A", "B"))
 check_baseline_schema(f_p0$baseline)
-assert_close(f_auto_c$baseline$hazard, f_man_c$baseline$hazard, tol = 1e-12, label = "auto_man_bh_haz")
-assert_close(f_auto_c$baseline$cumhaz, f_man_c$baseline$cumhaz, tol = 1e-12, label = "auto_man_bh_cum")
+assert_close(f_ev_spec_norm$baseline$hazard, f_ev_spec_str_norm$baseline$hazard, tol = 1e-12, label = "ev_spec_bh_haz")
+assert_close(f_ev_spec_norm$baseline$cumhaz, f_ev_spec_str_norm$baseline$cumhaz, tol = 1e-12, label = "ev_spec_bh_cum")
+
+# ==============================================================================
+# 6. summary.frailtyHL(): fixed-effect HR (conf.int) & individual frailties
+# ==============================================================================
+sm_spec <- summary(f_ev_spec_norm)
+z95 <- qnorm(0.975)
+b_ref <- as.numeric(f_ev_spec_norm$FixCoef[, "Estimate"])
+seb_ref <- as.numeric(f_ev_spec_norm$FixCoef[, "Std. Error"])
+v_ref <- as.numeric(f_ev_spec_norm$v_h)
+sev_ref <- sqrt(diag(f_ev_spec_norm$Hinv)[seq.int(f_ev_spec_norm$p + 1L, f_ev_spec_norm$p + length(v_ref))])
+
+stopifnot(
+  is.matrix(sm_spec$conf.int),
+  identical(colnames(sm_spec$conf.int), c("exp(coef)", "exp(-coef)", "lower .95", "upper .95")),
+  identical(rownames(sm_spec$conf.int), rownames(f_ev_spec_norm$FixCoef)),
+  is.matrix(sm_spec$frailty),
+  identical(colnames(sm_spec$frailty), c("exp(v)", "exp(-v)", "lower .95", "upper .95")),
+  identical(rownames(sm_spec$frailty), paste0("id:", levels(factor(kidney_ev$id))))
+)
+assert_close(sm_spec$conf.int[, "exp(coef)"], exp(b_ref), tol = 1e-12, label = "sm_hr_exp")
+assert_close(sm_spec$conf.int[, "exp(-coef)"], exp(-b_ref), tol = 1e-12, label = "sm_hr_nexp")
+assert_close(sm_spec$conf.int[, "lower .95"], exp(b_ref - z95 * seb_ref), tol = 1e-12, label = "sm_hr_lo")
+assert_close(sm_spec$conf.int[, "upper .95"], exp(b_ref + z95 * seb_ref), tol = 1e-12, label = "sm_hr_hi")
+assert_close(sm_spec$frailty[, "exp(v)"], exp(v_ref), tol = 1e-12, label = "sm_fr_exp")
+assert_close(sm_spec$frailty[, "exp(-v)"], exp(-v_ref), tol = 1e-12, label = "sm_fr_nexp")
+assert_close(sm_spec$frailty[, "lower .95"], exp(v_ref - z95 * sev_ref), tol = 1e-12, label = "sm_fr_lo")
+assert_close(sm_spec$frailty[, "upper .95"], exp(v_ref + z95 * sev_ref), tol = 1e-12, label = "sm_fr_hi")
+
+# Custom conf.int level, Gamma frailty, p = 0, Cox limit, and Hinv = NULL fallback
+sm_90 <- summary(f_ev_spec_gam, conf.int = 0.90)
+stopifnot(
+  identical(colnames(sm_90$conf.int), c("exp(coef)", "exp(-coef)", "lower .90", "upper .90")),
+  identical(colnames(sm_90$frailty), c("exp(v)", "exp(-v)", "lower .90", "upper .90")),
+  all(is.finite(sm_90$frailty))
+)
+
+sm_p0 <- summary(f_p0)
+stopifnot(is.null(sm_p0$conf.int), is.matrix(sm_p0$frailty), nrow(sm_p0$frailty) == length(f_p0$v_h))
+
+sm_cox_lim <- summary(f_ev_common_cox)
+stopifnot(is.matrix(sm_cox_lim$conf.int), is.null(sm_cox_lim$frailty))
+
+f_no_hinv <- f_ev_spec_norm
+f_no_hinv$Hinv <- NULL
+sm_no_hinv <- summary(f_no_hinv)
+stopifnot(
+  all(is.finite(sm_no_hinv$frailty[, c("exp(v)", "exp(-v)")])),
+  all(is.na(sm_no_hinv$frailty[, c("lower .95", "upper .95")]))
+)
+
+txt_sm <- paste(capture.output(print(sm_spec)), collapse = "\n")
+stopifnot(
+  grepl("Hazard ratios:", txt_sm, fixed = TRUE),
+  grepl("Individual frailties:", txt_sm, fixed = TRUE),
+  grepl("exp(coef)", txt_sm, fixed = TRUE),
+  grepl("exp(v)", txt_sm, fixed = TRUE),
+  grepl("id:38", txt_sm, fixed = TRUE),
+  regexpr("Individual frailties:", txt_sm, fixed = TRUE) <
+    regexpr("Hazard ratios:", txt_sm, fixed = TRUE)
+)
 
 cat("All stratified Cox frailty tests PASSED!\n")

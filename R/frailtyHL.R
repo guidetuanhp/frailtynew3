@@ -6,14 +6,11 @@ frailtyHL <- function(
   formula, data, weights, subset, na.action, RandDist = "Normal",
   mord = 0, dord = 1, Maxiter = 200, convergence = 10^-6, varfixed = FALSE,
   varinit = c(0.16300000000000001), varnonneg = FALSE,
-  exact.deriv = getOption("frailtyHL.exact.deriv", FALSE),
-  strata.event = c("none", "common", "specific"),
-  max.strata = NULL
+  exact.deriv = getOption("frailtyHL.exact.deriv", FALSE)
 ) {
-  ev_cfg <- fhl_validate_frailtyhl_args(
+  fhl_validate_frailtyhl_args(
     formula, RandDist, mord, dord, Maxiter, convergence,
-    varfixed, varinit, varnonneg, exact.deriv,
-    strata.event = strata.event, max.strata = max.strata
+    varfixed, varinit, varnonneg, exact.deriv
   )
   caller_env <- parent.frame()
   mc <- match.call()
@@ -21,9 +18,7 @@ frailtyHL <- function(
     mc = mc,
     formula = formula,
     caller_env = caller_env,
-    varinit = varinit,
-    strata.event = ev_cfg$strata.event,
-    max.strata = ev_cfg$max.strata
+    varinit = varinit
   )
   if (RandDist == "Gamma") {
     non_binary <- !all(vapply(prep$z, fhl_is_binary_z, logical(1L)))
@@ -90,7 +85,11 @@ frailtyHL <- function(
   )
 }
 
-summary.frailtyHL <- function(object, ...) {
+summary.frailtyHL <- function(object, conf.int = 0.95, ...) {
+  if (!is.numeric(conf.int) || length(conf.int) != 1L || !is.finite(conf.int) ||
+      conf.int <= 0 || conf.int >= 1) {
+    stop("'conf.int' must be a single finite number strictly between 0 and 1")
+  }
   ans <- list(0)
   names(ans)[1] <- "Model"
   if (object$Model == "Cox model") {
@@ -110,6 +109,21 @@ summary.frailtyHL <- function(object, ...) {
     ans$method <- paste0("Method : ", object$Method)
   }
   ans$FixCoef <- object$FixCoef
+  z_crit <- qnorm((1 + conf.int) / 2)
+  ci_cols <- paste0(c("lower .", "upper ."), round(100 * conf.int, 2))
+  if (!is.null(object$FixCoef) && NROW(object$FixCoef) > 0L) {
+    b_hat <- as.numeric(object$FixCoef[, "Estimate"])
+    se_b <- as.numeric(object$FixCoef[, "Std. Error"])
+    hr_tbl <- cbind(
+      exp(b_hat),
+      exp(-b_hat),
+      exp(b_hat - z_crit * se_b),
+      exp(b_hat + z_crit * se_b)
+    )
+    colnames(hr_tbl) <- c("exp(coef)", "exp(-coef)", ci_cols)
+    rownames(hr_tbl) <- rownames(object$FixCoef)
+    ans$conf.int <- hr_tbl
+  }
   ans$RandCoef <- object$RandCoef
   if (identical(object$Model, "log-normal frailty model with AR(1)") && !is.null(object$rho)) {
     ans$rho <- object$rho
@@ -118,13 +132,40 @@ summary.frailtyHL <- function(object, ...) {
     ans$nstrata <- object$nstrata
     ans$strata_levels <- object$strata_levels
   }
-  if (!is.null(object$strata_event) && !identical(object$strata_event, "none")) {
-    ans$strata_event <- object$strata_event
-  }
   ans$likelihood <- object$likelihood
   ans$iter <- object$iter
   ans$convergence <- object$convergence
   ans$aic <- object$aic
+  if (!identical(object$Model, "Cox model") && !is.null(object$v_h) && length(object$v_h) > 0L) {
+    v_hat <- as.numeric(object$v_h)
+    q_tot <- length(v_hat)
+    p_fix <- if (!is.null(object$p)) {
+      as.integer(object$p)
+    } else if (!is.null(object$FixCoef)) {
+      NROW(object$FixCoef)
+    } else {
+      0L
+    }
+    se_v <- rep(NA_real_, q_tot)
+    if (!is.null(object$Hinv) && is.matrix(object$Hinv) && nrow(object$Hinv) >= p_fix + q_tot) {
+      dv <- diag(object$Hinv)[seq.int(p_fix + 1L, p_fix + q_tot)]
+      se_v <- ifelse(is.finite(dv) & dv >= 0, sqrt(dv), NA_real_)
+    }
+    frailty_tbl <- cbind(
+      exp(v_hat),
+      exp(-v_hat),
+      exp(v_hat - z_crit * se_v),
+      exp(v_hat + z_crit * se_v)
+    )
+    colnames(frailty_tbl) <- c("exp(v)", "exp(-v)", ci_cols)
+    v_rn <- if (is.matrix(object$v_h)) rownames(object$v_h) else names(object$v_h)
+    rownames(frailty_tbl) <- if (!is.null(v_rn) && length(v_rn) == q_tot) {
+      v_rn
+    } else {
+      as.character(seq_len(q_tot))
+    }
+    ans$frailty <- frailty_tbl
+  }
   class(ans) <- "summary.frailtyHL"
   ans
 }
@@ -140,12 +181,7 @@ print.frailtyHL <- function(x, ...) {
     cat(x$method, "\n", sep = "")
   }
   if (!is.null(x$nstrata) && x$nstrata > 1L) {
-    ev_tag <- if (!is.null(x$strata_event) && !identical(x$strata_event, "none")) {
-      paste0(" [event-order: ", x$strata_event, "]")
-    } else {
-      ""
-    }
-    cat("Strata : ", as.integer(x$nstrata), " (", paste(x$strata_levels, collapse = ", "), ")", ev_tag, "\n", sep = "")
+    cat("Strata : ", as.integer(x$nstrata), " (", paste(x$strata_levels, collapse = ", "), ")\n", sep = "")
   }
   if (!is.null(x$iter) && !is.null(x$convergence)) {
     cat("Iterations: ", as.integer(x$iter), " (", as.character(x$convergence), ")\n", sep = "")
@@ -169,6 +205,14 @@ print.frailtyHL <- function(x, ...) {
     cat("\nAIC:\n")
     print(x$aic, digits = 5)
   }
+  if (!is.null(x$frailty) && NROW(x$frailty) > 0L) {
+    cat("\nIndividual frailties:\n")
+    print(x$frailty, digits = 4)
+  }
+  if (!is.null(x$conf.int) && NROW(x$conf.int) > 0L) {
+    cat("\nHazard ratios:\n")
+    print(x$conf.int, digits = 4)
+  }
   invisible(x)
 }
 
@@ -176,7 +220,7 @@ print.summary.frailtyHL <- function(x, ...) print.frailtyHL(x, ...)
 
 fhl_validate_frailtyhl_args <- function(
   formula, RandDist, mord, dord, Maxiter, convergence, varfixed, varinit, varnonneg,
-  exact.deriv = FALSE, strata.event = c("none", "common", "specific"), max.strata = NULL
+  exact.deriv = FALSE
 ) {
   if (missing(formula) || !inherits(formula, "formula") || length(formula) < 3L) {
     stop("'formula' must be a two-sided formula")
@@ -230,21 +274,7 @@ fhl_validate_frailtyhl_args <- function(
     !is.finite(convergence) || convergence <= 0) {
     stop("'convergence' must be a positive finite number")
   }
-  if (!is.character(strata.event) || length(strata.event) < 1L || anyNA(strata.event)) {
-    stop("'strata.event' must be one of \"none\", \"common\", or \"specific\"")
-  }
-  strata.event <- match.arg(strata.event, c("none", "common", "specific"))
-  if (!is.null(max.strata)) {
-    if (!is.numeric(max.strata) || length(max.strata) != 1L || is.na(max.strata) ||
-      !is.finite(max.strata) || max.strata < 2 || max.strata != floor(max.strata)) {
-      stop("'max.strata' must be NULL or an integer >= 2")
-    }
-    max.strata <- as.integer(max.strata)
-    if (identical(strata.event, "none")) {
-      warning("'max.strata' is ignored when strata.event = \"none\"", call. = FALSE)
-    }
-  }
-  list(strata.event = strata.event, max.strata = max.strata)
+  invisible(TRUE)
 }
 
 fhl_is_binary_z <- function(zi, tol = 1e-12) {
@@ -262,9 +292,7 @@ fhl_is_binary_z <- function(zi, tol = 1e-12) {
   all(is.finite(vals) & (abs(vals) <= tol | abs(vals - 1.0) <= tol))
 }
 
-fhl_prepare_cox_data <- function(
-  mc, formula, caller_env, varinit, strata.event = "none", max.strata = NULL
-) {
+fhl_prepare_cox_data <- function(mc, formula, caller_env, varinit) {
   indx <- match(c("formula", "data", "weights", "subset", "na.action"),
     names(mc),
     nomatch = 0L
@@ -281,9 +309,6 @@ fhl_prepare_cox_data <- function(
     stop("'cluster()' terms are not supported in frailtyHL(); use '(1 | group)' for random effects.")
   }
   strata_vec <- fr$strata
-  if (!identical(strata.event, "none") && !is.null(strata_vec)) {
-    stop("Cannot combine explicit 'strata()' in formula with strata.event != \"none\"")
-  }
   Y <- fr$Y
   if (length(fr$off) > 0L) {
     stop("'offset()' terms are not supported in frailtyHL")
@@ -295,7 +320,6 @@ fhl_prepare_cox_data <- function(
   namesX <- if (has_icpt) names(fr$fixef)[-1L] else names(fr$fixef)
   FL <- HGLMFactorList(formula_norm, fr, 0L, 0L, sparse = TRUE, group_fast = TRUE)
   namesRE <- FL$namesRE
-  subjects_re <- FL$Subject
   nc_y <- ncol(Y)
   if (is.null(nc_y) || !(nc_y %in% c(2L, 3L))) {
     stop("'formula' response must be a valid Surv(time, status) or Surv(entry, exit, status) object")
@@ -307,6 +331,19 @@ fhl_prepare_cox_data <- function(
   x <- if (has_icpt) fr$X[, -1L, drop = FALSE] else fr$X
   fr <- NULL
   z <- FL$Design
+  namesV <- unlist(lapply(seq_len(length(z)), function(r) {
+    lv <- levels(FL$Subject[[r]])
+    cn <- colnames(z[[r]])
+    q_r <- dim(z[[r]])[2L]
+    lbl <- if (q_r == length(lv)) {
+      lv
+    } else if (length(cn) == q_r) {
+      cn
+    } else {
+      as.character(seq_len(q_r))
+    }
+    paste0(namesRE[r], ":", lbl)
+  }), use.names = FALSE)
   FL <- NULL
   n <- nrow(x)
   nrand <- length(z)
@@ -317,36 +354,7 @@ fhl_prepare_cox_data <- function(
   del <- matrix(0, n, 1L)
   del[, 1L] <- censor <- Y[, if (leftT == 0L) 2L else 3L]
   fhl_validate_surv_data(y, censor, x, L0, fn_name = "frailtyHL", z = z)
-  if (!identical(strata.event, "none")) {
-    n_lvls <- vapply(subjects_re, nlevels, integer(1L))
-    subj_idx <- max(which(n_lvls == max(n_lvls)))
-    strata_vec <- fhl_build_event_strata(
-      subj_fac = subjects_re[[subj_idx]],
-      y = y,
-      L0 = L0,
-      leftT = leftT,
-      max_strata = max.strata
-    )
-    if (identical(strata.event, "specific")) {
-      exp_x <- fhl_expand_x_by_strata(x, namesX, strata_vec)
-      x <- exp_x$x
-      namesX <- exp_x$namesX
-    }
-  }
-  subjects_re <- NULL
-  tryCatch(
-    fhl_check_cox_design_rank(x, fn_name = "frailtyHL", strata = strata_vec),
-    error = function(e) {
-      if (identical(strata.event, "specific")) {
-        stop(
-          conditionMessage(e),
-          "; consider setting 'max.strata' (e.g., max.strata = 2 or 3) to pool sparse high-order event strata",
-          call. = FALSE
-        )
-      }
-      stop(e)
-    }
-  )
+  fhl_check_cox_design_rank(x, fn_name = "frailtyHL", strata = strata_vec)
   p <- ncol(x)
   ar1_seq <- seq_len(n)
   res1 <- fhl_make_data(y, x, del, z, L0, strata = strata_vec)
@@ -372,8 +380,8 @@ fhl_prepare_cox_data <- function(
     n = n, p = p, q = q, nrand = nrand,
     x = x, z = z, y = y, del = del, Mi = Mi, idx2 = idx2, t2 = t2, di = di,
     beta_h = beta_h, v_h = v_h, alpha_h = alpha_h, ar1_seq = ar1_seq,
-    namesX = namesX, namesRE = namesRE, censor = censor,
-    strata = strata_vec, strata_event = strata.event,
+    namesX = namesX, namesRE = namesRE, namesV = namesV, censor = censor,
+    strata = strata_vec,
     baseline_meta = attr(res1, "baseline_meta")
   )
 }
@@ -657,6 +665,18 @@ fhl_format_cox_result <- function(
   print(aic, 5)
 
   result$aic <- aic
+  if (length(v_h) > 0L) {
+    v_names <- if (length(prep$namesV) == length(v_h)) {
+      prep$namesV
+    } else {
+      paste0(prep$namesRE[1L], ":", seq_len(length(v_h)))
+    }
+    if (is.matrix(v_h)) {
+      rownames(v_h) <- v_names
+    } else {
+      names(v_h) <- v_names
+    }
+  }
   result$v_h <- v_h
   result$Hinv <- Hinv
   result$p <- prep$p
@@ -665,9 +685,6 @@ fhl_format_cox_result <- function(
   if (!is.null(prep$strata)) {
     result$nstrata <- nlevels(prep$strata)
     result$strata_levels <- levels(prep$strata)
-  }
-  if (!is.null(prep$strata_event) && !identical(prep$strata_event, "none")) {
-    result$strata_event <- prep$strata_event
   }
   if (RandDist == "Gamma") {
     result$u_h <- u_h

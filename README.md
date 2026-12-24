@@ -49,63 +49,55 @@ fit <- frailtyHL(
 summary(fit)
 ```
 
-### Stratified & Event-Order-Specific Cox Frailty Models (`strata.event = "specific"`)
+### Stratified Cox Frailty Models (`strata()`)
 
+Stratified baseline hazards $\lambda_{0j}(t)$ follow the standard `survival::coxph`
+`strata()` formula syntax across `"Normal"`, `"Gamma"`, and `"AR1"` frailty models.
 For recurrent-event data (such as `kidney`, with 1st and 2nd infections per patient `id`),
-setting `strata.event = "specific"` automatically stratifies baseline hazards by within-cluster
-event order (`Event 1`, `Event 2`, ...) and estimates separate regression coefficients
-$\beta_j$ for all covariates across each recurrence without manually creating indicator columns:
+create an explicit event-order factor first:
 
 ```r
 library(frailtynew3)
 data(kidney, package = "frailtynew3")
 
-# Automatic Event 1 & Event 2 baseline hazards + separate (sex, age) effects (Log-Normal HL(0,1))
-fit_ev_norm <- frailtyHL(
-  Surv(time, status) ~ sex + age + (1 | id),
-  data = kidney,
-  RandDist = "Normal",
-  mord = 0,
-  dord = 1,
-  strata.event = "specific"
-)
-print(fit_ev_norm)
+dat <- kidney
+dat$event <- factor(ave(seq_len(nrow(dat)), dat$id, FUN = seq_along))
 
-# Same event-specific model with Gamma frailty HL(1,2)
-fit_ev_gam <- frailtyHL(
-  Surv(time, status) ~ sex + age + (1 | id),
-  data = kidney,
-  RandDist = "Gamma",
-  mord = 1,
-  dord = 2,
-  strata.event = "specific"
+# 1. Stratified baseline hazards with COMMON beta (Log-Normal HL(0,1))
+fit_common <- frailtyHL(
+  Surv(time, status) ~ age + sex + strata(event) + (1 | id),
+  data = dat, RandDist = "Normal", mord = 0, dord = 1
 )
-print(fit_ev_gam)
+print(fit_common)
 
-# Automatic event-order baseline hazards with shared beta (strata.event = "common")
-fit_ev_common <- frailtyHL(
-  Surv(time, status) ~ sex + age + (1 | id),
-  data = kidney,
-  RandDist = "Normal",
-  mord = 0,
-  dord = 1,
-  strata.event = "common"
+# 2. Stratified baseline hazards with SPECIFIC beta_j (direct slopes; event must be a factor)
+fit_spec_norm <- frailtyHL(
+  Surv(time, status) ~ age:event + sex:event + strata(event) + (1 | id),
+  data = dat, RandDist = "Normal", mord = 0, dord = 1
 )
+print(fit_spec_norm)
 
-# Explicit strata() and stratum-covariate interactions are also supported
-fit_str_sex <- frailtyHL(
-  Surv(time, status) ~ age + strata(sex) + (1 | id),
-  data = kidney, RandDist = "Normal", mord = 0, dord = 1
+# 3. Gamma frailty HL(1,2) with stratum-specific beta_j (immune to numeric event)
+fit_spec_gam <- frailtyHL(
+  Surv(time, status) ~ (age + sex):strata(event) + (1 | id),
+  data = dat, RandDist = "Gamma", mord = 1, dord = 2
 )
-fit_int_age <- frailtyHL(
-  Surv(time, status) ~ age:strata(sex) + (1 | id),
-  data = kidney, RandDist = "Normal", mord = 0, dord = 1
+print(fit_spec_gam)
+
+# 4. Mixed covariates & factor-by-strata interactions (canonical coxph contrast coding)
+fit_mixed <- frailtyHL(
+  Surv(time, status) ~ age + sex * strata(event) + (1 | id),
+  data = dat, RandDist = "Normal", mord = 0, dord = 1
+)
+fit_factor <- frailtyHL(
+  Surv(time, status) ~ age + factor(disease) * strata(event) + (1 | id),
+  data = dat, RandDist = "Normal", mord = 0, dord = 1
 )
 ```
 
-For datasets with many recurrences (e.g., `cgd`), pass `max.strata = 2` (or `3`) with
-`strata.event = "specific"` / `"common"` to pool sparse high-order recurrences into
-`"Event 2+"` / `"Event 3+"`.
+For datasets with sparse higher-order recurrences (e.g., `cgd`), cap the event-order
+stratum explicitly before fitting:
+`dat$event <- factor(pmin(ave(seq_len(nrow(dat)), dat$id, FUN = seq_along), 2L), labels = c("1", "2+"))`.
 
 ### Subhazard Competing-Risks Frailty Models (`failcode = 1` / `failcode = 2`)
 
