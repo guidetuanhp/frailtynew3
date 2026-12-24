@@ -2,14 +2,7 @@
 #define FHL_OMP_COMPAT_H
 
 #ifdef _OPENMP
-#  if defined(__clang__) || defined(__GNUC__)
-#    pragma push_macro("match")
-#    undef match
-#    include <omp.h>
-#    pragma pop_macro("match")
-#  else
-#    include <omp.h>
-#  endif
+#  include <omp.h>
 #  define FHL_PRAGMA_IMPL(x) _Pragma(#x)
 #  define FHL_OMP_PARALLEL(...) FHL_PRAGMA_IMPL(omp parallel __VA_ARGS__)
 #  define FHL_OMP_FOR(...) FHL_PRAGMA_IMPL(omp parallel for __VA_ARGS__)

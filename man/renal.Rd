@@ -22,7 +22,7 @@ and a terminating event time (graft-loss time) were observed.
     \item{\code{icr}}{Reciprocal of sCr(=1/sCr)}
     \item{\code{sur_time}}{Time to graft loss}
     \item{\code{status}}{Censoring indicator(1=graft loss, 0=no event)}
-    \item{\code{first}}{The first survival time (time to graft loss) of each patient}
+    \item{\code{first}}{Indicator for the first observation row of each patient (1=first row, 0=subsequent rows)}
   }
 }
 \references{
@@ -30,6 +30,6 @@ Ha, I. D., Noh, M. and Lee, Y. (2017). H-likelihood approach for joint modelling
 Biometrical Journal, 59, 1122--1143.
 
 Ha, I. D., Jeong, J.-H. and Lee, Y. (2017). Statistical modelling of survival data with
-random effects: h-likelihood approach. Springer, in press.
+random effects: h-likelihood approach. Springer.
 }
 

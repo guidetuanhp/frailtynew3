@@ -7,8 +7,10 @@
 #include <cctype>
 #include <cerrno>
 #include <cmath>
+#include <cstdarg>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <exception>
@@ -18,9 +20,6 @@
 #include <string>
 #include <vector>
 
-#ifndef USE_FC_LEN_T
-#  define USE_FC_LEN_T
-#endif
 #ifndef R_NO_REMAP
 #  define R_NO_REMAP
 #endif
@@ -35,13 +34,7 @@
 #include <R.h>
 #include <Rinternals.h>
 #include <Rmath.h>
-#include <R_ext/BLAS.h>
-#include <R_ext/Lapack.h>
 #include <R_ext/Utils.h>
-
-#ifndef FCONE
-#  define FCONE
-#endif
 
 namespace fhl {
 
@@ -214,6 +207,41 @@ inline int fhl_omp_threads() noexcept {
 #endif
 }
 
+[[noreturn]] inline void throw_error(const char *fmt, ...) {
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    buf[sizeof(buf) - 1] = '\0';
+    throw std::runtime_error(buf);
+}
+
+class ProtectGuard {
+    int n_ = 0;
+
+public:
+    ProtectGuard() noexcept = default;
+    ~ProtectGuard() noexcept {
+        if (n_ > 0) UNPROTECT(n_);
+    }
+    ProtectGuard(const ProtectGuard &) = delete;
+    ProtectGuard &operator=(const ProtectGuard &) = delete;
+
+    SEXP protect(SEXP x) noexcept {
+        PROTECT(x);
+        ++n_;
+        return x;
+    }
+
+    void release() noexcept {
+        if (n_ > 0) {
+            UNPROTECT(n_);
+            n_ = 0;
+        }
+    }
+};
+
 struct UserInterrupt : public std::exception {
     const char *what() const noexcept override { return "User interrupt"; }
 };
@@ -238,18 +266,31 @@ inline bool fhl_option_full_matrix() noexcept {
 
 template <typename Fn>
 inline SEXP fhl_guard_call(Fn &&fn) {
+    enum class Outcome { Ok, Interrupt, Error };
+    Outcome outcome = Outcome::Ok;
+    char err_msg[512];
+    err_msg[0] = '\0';
+    SEXP result = R_NilValue;
     try {
-        return fn();
+        result = fn();
     } catch (const UserInterrupt &) {
-        R_CheckUserInterrupt();
-        return R_NilValue;
+        outcome = Outcome::Interrupt;
     } catch (const std::exception &e) {
-        Rf_error("%s", e.what());
-        return R_NilValue;
+        outcome = Outcome::Error;
+        const char *w = e.what();
+        std::snprintf(err_msg, sizeof(err_msg), "%s", w ? w : "C++ exception in frailtyHL");
     } catch (...) {
-        Rf_error("Unknown C++ exception in frailtyHL");
-        return R_NilValue;
+        outcome = Outcome::Error;
+        std::snprintf(err_msg, sizeof(err_msg), "%s", "Unknown C++ exception in frailtyHL");
     }
+    if (outcome == Outcome::Interrupt) {
+        R_CheckUserInterrupt();
+        Rf_error("User interrupt");
+    }
+    if (outcome == Outcome::Error) {
+        Rf_error("%s", err_msg);
+    }
+    return result;
 }
 
 } // namespace fhl

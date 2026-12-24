@@ -16,6 +16,12 @@ constexpr double kInvSqrt2 = 0.70710678118654752440;
 constexpr double kSqrt2 = 1.41421356237309504880;
 constexpr double kTwoPi = 6.283185307179586476925286766559;
 
+inline std::size_t cr_idx4(int a, int c, int d, int b, int m_s) noexcept {
+    const std::size_t ms = static_cast<std::size_t>(m_s);
+    return ((static_cast<std::size_t>(a) * ms + static_cast<std::size_t>(c)) * ms +
+            static_cast<std::size_t>(d)) * ms + static_cast<std::size_t>(b);
+}
+
 inline const double *cr_real_ptr(SEXP s, std::vector<double> &buf) {
     if (TYPEOF(s) == REALSXP) return REAL(s);
     const R_xlen_t len = Rf_xlength(s);
@@ -25,10 +31,10 @@ inline const double *cr_real_ptr(SEXP s, std::vector<double> &buf) {
         for (R_xlen_t i = 0; i < len; ++i) {
             buf[static_cast<std::size_t>(i)] = (ip[i] == NA_INTEGER) ? NA_REAL : static_cast<double>(ip[i]);
         }
-    } else {
-        SEXP s_r = PROTECT(Rf_coerceVector(s, REALSXP));
+    } else if (len > 0) {
+        fhl::ProtectGuard pg;
+        SEXP s_r = pg.protect(Rf_coerceVector(s, REALSXP));
         std::copy_n(REAL(s_r), static_cast<std::size_t>(len), buf.data());
-        UNPROTECT(1);
     }
     return buf.data();
 }
@@ -258,11 +264,17 @@ double cr_uniroot_brent_dhdv(
     double ax, double bx, double tol, int maxiter,
     double delta_plus, double mu_plus, double inv_theta, int &ok_out
 ) {
+    if (!std::isfinite(ax) || !std::isfinite(bx) || !std::isfinite(delta_plus) ||
+        !std::isfinite(mu_plus) || !std::isfinite(inv_theta)) {
+        ok_out = 0;
+        return 0.0;
+    }
     double a = ax, b = bx;
     double fa = cr_dh_dv(a, delta_plus, mu_plus, inv_theta);
     double fb = cr_dh_dv(b, delta_plus, mu_plus, inv_theta);
     const double eps = DBL_EPSILON;
 
+    if (std::isnan(fa) || std::isnan(fb)) { ok_out = 0; return 0.0; }
     if (fa == 0.0) { ok_out = 1; return a; }
     if (fb == 0.0) { ok_out = 1; return b; }
     for (int widen = 0; widen < 10 && ((fa > 0.0 && fb > 0.0) || (fa < 0.0 && fb < 0.0)); ++widen) {
@@ -270,12 +282,13 @@ double cr_uniroot_brent_dhdv(
         b += 50.0;
         fa = cr_dh_dv(a, delta_plus, mu_plus, inv_theta);
         fb = cr_dh_dv(b, delta_plus, mu_plus, inv_theta);
+        if (std::isnan(fa) || std::isnan(fb)) { ok_out = 0; return 0.0; }
     }
     double c = a;
     double fc = fa;
     if (fa == 0.0) { ok_out = 1; return a; }
     if (fb == 0.0) { ok_out = 1; return b; }
-    if ((fa > 0.0 && fb > 0.0) || (fa < 0.0 && fb < 0.0)) {
+    if (std::isnan(fa) || std::isnan(fb) || (fa > 0.0 && fb > 0.0) || (fa < 0.0 && fb < 0.0)) {
         ok_out = 0;
         return 0.0;
     }
@@ -289,10 +302,11 @@ double cr_uniroot_brent_dhdv(
         const double tol1 = 2.0 * eps * std::abs(b) + 0.5 * tol;
         double new_step = 0.5 * (c - b);
         if (std::abs(new_step) <= tol1 || fb == 0.0) {
-            ok_out = 1;
+            ok_out = std::isfinite(b) ? 1 : 0;
             return b;
         }
-        if (std::abs(prev_step) >= tol1 && std::abs(fa) > std::abs(fb)) {
+        if (std::isfinite(fa) && std::isfinite(fb) && std::isfinite(fc) &&
+            std::abs(prev_step) >= tol1 && std::abs(fa) > std::abs(fb)) {
             const double cb = c - b;
             const double s = fb / fa;
             double p = 0.0, q = 0.0;
@@ -307,7 +321,8 @@ double cr_uniroot_brent_dhdv(
             }
             if (p > 0.0) q = -q;
             else p = -p;
-            if (p < (0.75 * cb * q - 0.5 * std::abs(tol1 * q)) &&
+            if (std::isfinite(p) && std::isfinite(q) && q != 0.0 &&
+                p < (0.75 * cb * q - 0.5 * std::abs(tol1 * q)) &&
                 p < std::abs(0.5 * prev_step * q)) {
                 new_step = p / q;
             }
@@ -319,19 +334,21 @@ double cr_uniroot_brent_dhdv(
         fa = fb;
         b += new_step;
         fb = cr_dh_dv(b, delta_plus, mu_plus, inv_theta);
+        if (std::isnan(fb)) { ok_out = 0; return 0.0; }
         if ((fb > 0.0 && fc > 0.0) || (fb < 0.0 && fc < 0.0)) {
             c = a;
             fc = fa;
         }
     }
-    ok_out = 1;
+    const double tol_fin = 2.0 * eps * std::abs(b) + 0.5 * tol;
+    ok_out = (std::isfinite(b) && (fb == 0.0 || std::abs(c - b) <= 2.0 * tol_fin)) ? 1 : 0;
     return b;
 }
 
 double cr_logdet_spd(fhl::SchurSolver &solver, const double *M, int dim) {
     const double val = solver.logdet_spd(M, dim);
     if (!R_FINITE(val)) {
-        Rf_error("Non-positive-definite or asymmetric matrix in competing risks logdet");
+        fhl::throw_error("Non-positive-definite or asymmetric matrix in competing risks logdet");
     }
     return val;
 }
@@ -740,10 +757,14 @@ void cr_clamp_initial_theta(int cov_type, int m_s, double *theta_curr) {
         if (!R_FINITE(theta_curr[0]) || theta_curr[0] > kCrThetaMax) theta_curr[0] = kCrThetaMax;
         else if (theta_curr[0] < kCrThetaMin) theta_curr[0] = kCrThetaMin;
     } else if (cov_type == 1) {
+        const std::size_t ms = static_cast<std::size_t>(m_s);
         for (int c = 0; c < m_s; ++c) {
-            const double v = theta_curr[c + static_cast<std::size_t>(m_s) * c];
-            if (!R_FINITE(v) || v > kCrThetaMax) theta_curr[c + static_cast<std::size_t>(m_s) * c] = kCrThetaMax;
-            else if (v < kCrThetaMin) theta_curr[c + static_cast<std::size_t>(m_s) * c] = kCrThetaMin;
+            for (int r = 0; r < m_s; ++r) {
+                if (r != c) theta_curr[static_cast<std::size_t>(r) + ms * static_cast<std::size_t>(c)] = 0.0;
+            }
+            const double v = theta_curr[static_cast<std::size_t>(c) + ms * static_cast<std::size_t>(c)];
+            if (!R_FINITE(v) || v > kCrThetaMax) theta_curr[static_cast<std::size_t>(c) + ms * static_cast<std::size_t>(c)] = kCrThetaMax;
+            else if (v < kCrThetaMin) theta_curr[static_cast<std::size_t>(c) + ms * static_cast<std::size_t>(c)] = kCrThetaMin;
         }
     } else {
         bool any_nonfin = false;
@@ -790,14 +811,14 @@ void cr_clamp_initial_theta(int cov_type, int m_s, double *theta_curr) {
         }
         if (eig_ok && ev_init[static_cast<std::size_t>(m_s - 1)] <= kCrThetaMax) {
             if (!cr_project_cov23_pd(cov_type, m_s, theta_curr, kCrThetaMin)) {
-                Rf_error("Failed to project initial Sigma(theta) onto positive-definite cone");
+                fhl::throw_error("Failed to project initial Sigma(theta) onto positive-definite cone");
             }
         } else {
             const bool proj_ok = (cov_type == 2)
                 ? cr_project_exch_box(m_s, theta_curr, kCrThetaMin, kCrThetaMax)
                 : cr_project_unstr_box(m_s, theta_curr, kCrThetaMin, kCrThetaMax);
             if (!proj_ok) {
-                Rf_error("Failed to project initial Sigma(theta) onto positive-definite cone");
+                fhl::throw_error("Failed to project initial Sigma(theta) onto positive-definite cone");
             }
         }
     }
@@ -3308,7 +3329,6 @@ struct CRWorkspace {
     Eigen::MatrixXd S_mat;          // mp x mp
     Eigen::MatrixXd WbL_mat;        // dim_Z x mp
     std::vector<double> chol_work;
-    std::vector<double> pcg_S_inv;
     std::vector<double> pcg_step_b;
     std::vector<double> dot_buf;
     std::vector<Eigen::MatrixXd> blk_jacobi; // n blocks of m_s x m_s for PCG
@@ -3344,15 +3364,24 @@ struct CRWorkspace {
         else s = (m * (m + 1)) / 2;
         m_s = std::min(m, s);
         npairs = (s * (s + 1)) / 2;
-        mp = m * p;
-        dim_Z = m_s * n;
+        const std::size_t mp_sz = fhl::checked_mul_size(static_cast<std::size_t>(m), static_cast<std::size_t>(p), "CRWorkspace::mp");
+        const std::size_t dz_sz = fhl::checked_mul_size(static_cast<std::size_t>(m_s), static_cast<std::size_t>(n), "CRWorkspace::dim_Z");
+        if (mp_sz > static_cast<std::size_t>(INT_MAX) || dz_sz > static_cast<std::size_t>(INT_MAX) ||
+            mp_sz > static_cast<std::size_t>(INT_MAX) - dz_sz) {
+            fhl::throw_error("Dimension overflow in fhl_fit_competing_risks");
+        }
+        mp = static_cast<int>(mp_sz);
+        dim_Z = static_cast<int>(dz_sz);
         dim_H = mp + dim_Z;
         s_work = (cov_type >= 2) ? (m_s * (m_s + 1)) / 2 : s;
         npairs_work = (s_work * (s_work + 1)) / 2;
         nth = fhl::fhl_omp_threads();
 
         risk_pool.resize(static_cast<std::size_t>(nth));
-        tmp_N_pool.resize(static_cast<std::size_t>(nth) * static_cast<std::size_t>(N));
+        for (int tid = 0; tid < nth; ++tid) {
+            risk_pool[static_cast<std::size_t>(tid)].ensure(N, max_ny);
+        }
+        tmp_N_pool.resize(fhl::checked_mul_size(static_cast<std::size_t>(nth), static_cast<std::size_t>(N), "CRWorkspace::tmp_N_pool"));
 
         beta_curr.resize(static_cast<std::size_t>(mp));
         beta_next.resize(static_cast<std::size_t>(mp));
@@ -3382,7 +3411,6 @@ struct CRWorkspace {
         Wu_solve.resize(dim_Z, mp + 1);
         S_mat.resize(mp, mp);
         WbL_mat.resize(dim_Z, mp);
-        pcg_S_inv.resize(static_cast<std::size_t>(std::max(1, mp * mp)));
         pcg_step_b.resize(static_cast<std::size_t>(std::max(1, mp)));
         if (dim_Z > 2000) {
             blk_jacobi.resize(static_cast<std::size_t>(n), Eigen::MatrixXd(m_s, m_s));
@@ -3512,11 +3540,17 @@ struct CRWorkspace {
                 std::fill_n(tmp_N1.data(), N, 0.0);
             }
             if (need_mu_sum && order == 2) {
-                for (int r = 0; r < N; ++r) exp_Xbeta[static_cast<std::size_t>(r)] = std::exp(tmp_N1[static_cast<std::size_t>(r)]);
+                for (int r = 0; r < N; ++r) {
+                    const double exb = std::exp(tmp_N1[static_cast<std::size_t>(r)]);
+                    if (!R_FINITE(exb)) fhl::throw_error("Overflow in competing risks exp(X*beta)");
+                    exp_Xbeta[static_cast<std::size_t>(r)] = exb;
+                }
             }
             double *ee_k = exp_eta[static_cast<std::size_t>(k)].data();
             for (int r = 0; r < N; ++r) {
-                ee_k[r] = std::exp(tmp_N1[static_cast<std::size_t>(r)] + v_k[group[static_cast<std::size_t>(r)]]);
+                const double ev = std::exp(tmp_N1[static_cast<std::size_t>(r)] + v_k[group[static_cast<std::size_t>(r)]]);
+                if (!R_FINITE(ev)) fhl::throw_error("Overflow in competing risks exp(eta)");
+                ee_k[r] = ev;
             }
 
             const int ny = num_ys[static_cast<std::size_t>(k)];
@@ -3529,6 +3563,9 @@ struct CRWorkspace {
 
             cr_risk_backward(hi_k, N, ny, subhazard, u_ipcw.data(), g_y.data(), ee_k, den_k, risk_pool[0]);
             for (int j = 0; j < ny; ++j) {
+                if (!R_FINITE(den_k[j]) || den_k[j] <= 0.0) {
+                    fhl::throw_error("Degenerate risk-set denominator in fhl_fit_competing_risks");
+                }
                 lam_k[j] = dk[j] / den_k[j];
                 ask[j] = (lam_k[j] * lam_k[j]) / dk[j];
             }
@@ -4137,7 +4174,7 @@ struct CRWorkspace {
                                     acc += v1 * v2;
                                 }
                             }
-                            tensor_out[((a * m_s + c) * m_s + d) * m_s + b] = acc;
+                            tensor_out[cr_idx4(a, c, d, b, m_s)] = acc;
                         }
                     }
                 }
@@ -4216,7 +4253,7 @@ struct CRWorkspace {
                                 const double *col2 = Rp.col(d * b_cl + t).data() + b * n;
                                 for (int i = 0; i < n; ++i) acc += col1[i] * col2[i];
                             }
-                            tensor_out[((a * m_s + c) * m_s + d) * m_s + b] += acc;
+                            tensor_out[cr_idx4(a, c, d, b, m_s)] += acc;
                         }
                     }
                 }
@@ -4362,17 +4399,17 @@ SEXP fhl_fit_competing_risks_impl(
     SEXP v_init_s, SEXP order_s, SEXP cov_type_s, SEXP subhazard_s,
     SEXP max_iter_s, SEXP tol_s, SEXP ipcw_left_s, SEXP exact_deriv_s
 ) {
-    if (!Rf_isMatrix(X_s) || !Rf_isReal(X_s)) Rf_error("X must be a numeric matrix in fhl_fit_competing_risks");
-    if (!Rf_isInteger(group_s)) Rf_error("group must be an integer vector in fhl_fit_competing_risks");
-    if (!Rf_isReal(time_s) || !Rf_isInteger(index_s)) Rf_error("Invalid time/index types in fhl_fit_competing_risks");
-    if (TYPEOF(y_list) != VECSXP || TYPEOF(d_list) != VECSXP) Rf_error("y_list and d_list must be lists");
+    if (!Rf_isMatrix(X_s) || !Rf_isReal(X_s)) fhl::throw_error("X must be a numeric matrix in fhl_fit_competing_risks");
+    if (!Rf_isInteger(group_s)) fhl::throw_error("group must be an integer vector in fhl_fit_competing_risks");
+    if (!Rf_isReal(time_s) || !Rf_isInteger(index_s)) fhl::throw_error("Invalid time/index types in fhl_fit_competing_risks");
+    if (TYPEOF(y_list) != VECSXP || TYPEOF(d_list) != VECSXP) fhl::throw_error("y_list and d_list must be lists");
     if (TYPEOF(beta_init_s) != REALSXP || TYPEOF(theta_init_s) != REALSXP || TYPEOF(v_init_s) != REALSXP) {
-        Rf_error("Initial values beta, theta, v must be numeric in fhl_fit_competing_risks");
+        fhl::throw_error("Initial values beta, theta, v must be numeric in fhl_fit_competing_risks");
     }
     if (Rf_length(n_s) != 1 || Rf_length(order_s) != 1 || Rf_length(cov_type_s) != 1 ||
         Rf_length(subhazard_s) != 1 || Rf_length(max_iter_s) != 1 || Rf_length(tol_s) != 1 ||
         Rf_length(ipcw_left_s) != 1 || Rf_length(exact_deriv_s) != 1) {
-        Rf_error("Scalar parameters must have length 1 in fhl_fit_competing_risks");
+        fhl::throw_error("Scalar parameters must have length 1 in fhl_fit_competing_risks");
     }
 
     const int N = Rf_nrows(X_s);
@@ -4383,52 +4420,65 @@ SEXP fhl_fit_competing_risks_impl(
     const int cov_type = Rf_asInteger(cov_type_s);
     const int subhazard_raw = Rf_asInteger(subhazard_s);
     if (subhazard_raw == NA_INTEGER) {
-        Rf_error("subhazard must be a non-NA logical or integer scalar in fhl_fit_competing_risks");
+        fhl::throw_error("subhazard must be a non-NA logical or integer scalar in fhl_fit_competing_risks");
     }
     const int subhazard = (subhazard_raw != 0) ? 1 : 0;
     const int max_iter = Rf_asInteger(max_iter_s);
     const double tol = Rf_asReal(tol_s);
     const int ipcw_left_raw = Rf_asInteger(ipcw_left_s);
     if (ipcw_left_raw == NA_INTEGER) {
-        Rf_error("ipcw_left must be a non-NA logical or integer scalar in fhl_fit_competing_risks");
+        fhl::throw_error("ipcw_left must be a non-NA logical or integer scalar in fhl_fit_competing_risks");
     }
     const int ipcw_left = (ipcw_left_raw != 0) ? 1 : 0;
     const int exact_deriv_raw = Rf_asInteger(exact_deriv_s);
     if (exact_deriv_raw == NA_INTEGER) {
-        Rf_error("exact_deriv must be a non-NA logical or integer scalar in fhl_fit_competing_risks");
+        fhl::throw_error("exact_deriv must be a non-NA logical or integer scalar in fhl_fit_competing_risks");
     }
     const bool exact_deriv = (exact_deriv_raw != 0);
 
     if (N <= 0 || p <= 0 || n == NA_INTEGER || n <= 0 || m <= 0 ||
         max_iter == NA_INTEGER || max_iter <= 0) {
-        Rf_error("Invalid dimensions in fhl_fit_competing_risks");
+        fhl::throw_error("Invalid dimensions in fhl_fit_competing_risks");
     }
     if (!R_FINITE(tol) || tol <= 0.0) {
-        Rf_error("tol must be positive finite in fhl_fit_competing_risks");
+        fhl::throw_error("tol must be positive finite in fhl_fit_competing_risks");
     }
     if (LENGTH(group_s) != N || LENGTH(time_s) != N || LENGTH(index_s) != N || LENGTH(d_list) != m) {
-        Rf_error("Length mismatch in fhl_fit_competing_risks");
+        fhl::throw_error("Length mismatch in fhl_fit_competing_risks");
     }
     if (order == NA_INTEGER || order < 0 || order > 2 ||
         cov_type == NA_INTEGER || cov_type < 0 || cov_type > 3) {
-        Rf_error("Invalid order or cov_type in fhl_fit_competing_risks");
+        fhl::throw_error("Invalid order or cov_type in fhl_fit_competing_risks");
     }
     if (subhazard != 0 && (m != 1 || cov_type != 0)) {
-        Rf_error("subhazard = 1 requires m == 1 and cov_type == 0");
+        fhl::throw_error("subhazard = 1 requires m == 1 and cov_type == 0");
+    }
+    if (cov_type == 2 && m < 2) {
+        fhl::throw_error("cov_type == 2 (exchangeable) requires at least 2 competing events (m >= 2)");
     }
 
     int s_chk = 1;
     if (cov_type == 1) s_chk = m;
     else if (cov_type == 2) s_chk = m + 1;
-    else if (cov_type == 3) s_chk = (m * (m + 1)) / 2;
-    if (order == 2 && s_chk != 1) {
-        Rf_error("order == 2 requires s == 1 (frailty.cov = 'none')");
+    else if (cov_type == 3) {
+        if (m > 46340) fhl::throw_error("Too many competing events m in fhl_fit_competing_risks");
+        s_chk = (m * (m + 1)) / 2;
+    }
+    if (order == 2 && cov_type != 0) {
+        fhl::throw_error("order == 2 requires s == 1 (frailty.cov = 'none')");
     }
     const int m_s_chk = std::min(m, s_chk);
-    if (Rf_nrows(beta_init_s) != p || Rf_ncols(beta_init_s) != m ||
+    const std::size_t exp_beta_len = fhl::checked_mul_size(static_cast<std::size_t>(p), static_cast<std::size_t>(m), "beta_init");
+    const std::size_t exp_theta_len = fhl::checked_mul_size(static_cast<std::size_t>(m_s_chk), static_cast<std::size_t>(m_s_chk), "theta_init");
+    const std::size_t exp_v_len = fhl::checked_mul_size(static_cast<std::size_t>(n), static_cast<std::size_t>(m_s_chk), "v_init");
+    if (!Rf_isMatrix(beta_init_s) || !Rf_isMatrix(theta_init_s) || !Rf_isMatrix(v_init_s) ||
+        Rf_nrows(beta_init_s) != p || Rf_ncols(beta_init_s) != m ||
         Rf_nrows(theta_init_s) != m_s_chk || Rf_ncols(theta_init_s) != m_s_chk ||
-        Rf_nrows(v_init_s) != n || Rf_ncols(v_init_s) != m_s_chk) {
-        Rf_error("Initial value matrix dimensions do not match in fhl_fit_competing_risks");
+        Rf_nrows(v_init_s) != n || Rf_ncols(v_init_s) != m_s_chk ||
+        static_cast<std::size_t>(Rf_xlength(beta_init_s)) != exp_beta_len ||
+        static_cast<std::size_t>(Rf_xlength(theta_init_s)) != exp_theta_len ||
+        static_cast<std::size_t>(Rf_xlength(v_init_s)) != exp_v_len) {
+        fhl::throw_error("Initial value matrix dimensions do not match in fhl_fit_competing_risks");
     }
 
     CRWorkspace ws;
@@ -4439,37 +4489,37 @@ SEXP fhl_fit_competing_risks_impl(
     const std::size_t np_sz = static_cast<std::size_t>(N) * static_cast<std::size_t>(p);
     for (std::size_t idx = 0; idx < np_sz; ++idx) {
         if (!R_FINITE(X[idx])) {
-            Rf_error("X contains non-finite values in fhl_fit_competing_risks");
+            fhl::throw_error("X contains non-finite values in fhl_fit_competing_risks");
         }
     }
     for (int i = 0; i < N; ++i) {
         if (!R_FINITE(time_p[i]) || time_p[i] < 0.0) {
-            Rf_error("time contains invalid or non-finite values in fhl_fit_competing_risks");
+            fhl::throw_error("time contains invalid or non-finite values in fhl_fit_competing_risks");
         }
         if (i > 0 && time_p[i] < time_p[i - 1]) {
-            Rf_error("time must be sorted in non-decreasing order in fhl_fit_competing_risks");
+            fhl::throw_error("time must be sorted in non-decreasing order in fhl_fit_competing_risks");
         }
         if (index_p[i] == NA_INTEGER || index_p[i] < 0) {
-            Rf_error("index contains invalid or negative values in fhl_fit_competing_risks");
+            fhl::throw_error("index contains invalid or negative values in fhl_fit_competing_risks");
         }
     }
     const double *beta_in_chk = REAL(beta_init_s);
     const double *theta_in_chk = REAL(theta_init_s);
     const double *v_in_chk = REAL(v_init_s);
     for (R_xlen_t idx = 0; idx < Rf_xlength(beta_init_s); ++idx) {
-        if (!R_FINITE(beta_in_chk[idx])) Rf_error("beta_init contains non-finite values in fhl_fit_competing_risks");
+        if (!R_FINITE(beta_in_chk[idx])) fhl::throw_error("beta_init contains non-finite values in fhl_fit_competing_risks");
     }
     for (R_xlen_t idx = 0; idx < Rf_xlength(theta_init_s); ++idx) {
-        if (!R_FINITE(theta_in_chk[idx])) Rf_error("theta_init contains non-finite values in fhl_fit_competing_risks");
+        if (!R_FINITE(theta_in_chk[idx])) fhl::throw_error("theta_init contains non-finite values in fhl_fit_competing_risks");
     }
     for (R_xlen_t idx = 0; idx < Rf_xlength(v_init_s); ++idx) {
-        if (!R_FINITE(v_in_chk[idx])) Rf_error("v_init contains non-finite values in fhl_fit_competing_risks");
+        if (!R_FINITE(v_in_chk[idx])) fhl::throw_error("v_init contains non-finite values in fhl_fit_competing_risks");
     }
     ws.group.resize(static_cast<std::size_t>(N));
     for (int i = 0; i < N; ++i) {
         const int gi = group_1b[i];
         if (gi == NA_INTEGER || gi < 1 || gi > n) {
-            Rf_error("Cluster index out of bounds [1, %d] at observation %d", n, i + 1);
+            fhl::throw_error("Cluster index out of bounds [1, %d] at observation %d", n, i + 1);
         }
         ws.group[static_cast<std::size_t>(i)] = gi - 1;
     }
@@ -4493,25 +4543,25 @@ SEXP fhl_fit_competing_risks_impl(
         SEXP dk_s = VECTOR_ELT(d_list, k);
         if ((TYPEOF(yk_s) != REALSXP && TYPEOF(yk_s) != INTSXP) ||
             (TYPEOF(dk_s) != REALSXP && TYPEOF(dk_s) != INTSXP)) {
-            Rf_error("y/d vectors must be numeric for event %d in fhl_fit_competing_risks", k + 1);
+            fhl::throw_error("y/d vectors must be numeric for event %d in fhl_fit_competing_risks", k + 1);
         }
         const int ny = LENGTH(yk_s);
         if (ny <= 0 || LENGTH(dk_s) != ny) {
-            Rf_error("Invalid y/d vectors for event %d in fhl_fit_competing_risks", k + 1);
+            fhl::throw_error("Invalid y/d vectors for event %d in fhl_fit_competing_risks", k + 1);
         }
         ws.num_ys[static_cast<std::size_t>(k)] = ny;
         max_ny = std::max(max_ny, ny);
         const double *yp = cr_real_ptr(yk_s, coerce_buf);
         for (int j = 0; j < ny; ++j) {
             if (!R_FINITE(yp[j]) || yp[j] < 0.0 || (j > 0 && yp[j] < yp[j - 1])) {
-                Rf_error("Invalid event times y for event %d in fhl_fit_competing_risks", k + 1);
+                fhl::throw_error("Invalid event times y for event %d in fhl_fit_competing_risks", k + 1);
             }
         }
         ws.ys[static_cast<std::size_t>(k)].assign(yp, yp + ny);
         const double *dp = cr_real_ptr(dk_s, coerce_buf);
         for (int j = 0; j < ny; ++j) {
             if (!R_FINITE(dp[j]) || dp[j] <= 0.0) {
-                Rf_error("Invalid event counts d for event %d in fhl_fit_competing_risks", k + 1);
+                fhl::throw_error("Invalid event counts d for event %d in fhl_fit_competing_risks", k + 1);
             }
         }
         ws.ds[static_cast<std::size_t>(k)].assign(dp, dp + ny);
@@ -4578,10 +4628,10 @@ SEXP fhl_fit_competing_risks_impl(
         dSig_ptrs[static_cast<std::size_t>(q)] = ws.dSig_list[static_cast<std::size_t>(q)].data();
     }
 
-    std::copy_n(REAL(beta_init_s), ws.mp, ws.beta_curr.data());
-    std::copy_n(REAL(theta_init_s), ws.m_s * ws.m_s, ws.theta_curr.data());
+    std::copy_n(REAL(beta_init_s), static_cast<std::size_t>(ws.mp), ws.beta_curr.data());
+    std::copy_n(REAL(theta_init_s), static_cast<std::size_t>(ws.m_s) * static_cast<std::size_t>(ws.m_s), ws.theta_curr.data());
     cr_clamp_initial_theta(cov_type, ws.m_s, ws.theta_curr.data());
-    std::copy_n(REAL(v_init_s), ws.dim_Z, ws.v_curr.data());
+    std::copy_n(REAL(v_init_s), static_cast<std::size_t>(ws.dim_Z), ws.v_curr.data());
 
     const int s = ws.s;
     const int m_s = ws.m_s;
@@ -4600,7 +4650,6 @@ SEXP fhl_fit_competing_risks_impl(
     std::vector<double> T_pure_tensor;
     std::vector<double> tr_dH0_Q(static_cast<std::size_t>(s_work) * static_cast<std::size_t>(s_work));
     std::vector<double> tr_HdH_mat(static_cast<std::size_t>(s_work) * static_cast<std::size_t>(s_work));
-    std::vector<double> tr_Hinv_dH_vec(static_cast<std::size_t>(s_work));
     std::vector<double> y_eig_flat(static_cast<std::size_t>(s_work) * static_cast<std::size_t>(dim_Z));
     std::vector<double> y1_eig(static_cast<std::size_t>(dim_Z)), y2_eig(static_cast<std::size_t>(dim_Z));
 
@@ -4608,7 +4657,6 @@ SEXP fhl_fit_competing_risks_impl(
     int final_iter = 1;
     bool last_used_precond = false;
     bool bv_state_valid = false;
-    bool step_b_factored = false;
     double logdet_H_curr = 0.0;
     double prev_dth_theta = DBL_MAX;
     int non_mono_theta_cnt = 0;
@@ -4619,7 +4667,7 @@ SEXP fhl_fit_competing_risks_impl(
 
         // 1. SigmaInv and eigen-preconditioning setup
         if (!ws.solver.solve_inv(ws.theta_curr.data(), ws.SigmaInv.data(), m_s)) {
-            Rf_error("Covariance matrix Sigma(theta) is not positive definite in hlike.frailty");
+            fhl::throw_error("Covariance matrix Sigma(theta) is not positive definite in hlike.frailty");
         }
 
         bool eig_ok_curr = false;
@@ -4740,7 +4788,7 @@ SEXP fhl_fit_competing_risks_impl(
             if (use_precond) ws.update_h_sc_bz();
             solve_a_ok = ws.solve_only_1buf(use_precond, rhs_a, rhs_a + mp, out_a, out_a + mp);
         }
-        if (!solve_a_ok) Rf_error("Singular matrix in hlike.frailty (H)");
+        if (!solve_a_ok) fhl::throw_error("Singular matrix in hlike.frailty (H)");
 
         if (use_precond) {
             if (mp > 0) std::copy_n(ws.step_sc.data(), mp, ws.step_bv.data());
@@ -4973,9 +5021,8 @@ SEXP fhl_fit_competing_risks_impl(
         }
         if (use_precond) ws.update_h_sc_bz();
         if (!ws.factor_and_invert_1buf(use_precond, logdet_H_curr)) {
-            Rf_error("Singular matrix in hlike.frailty (H)");
+            fhl::throw_error("Singular matrix in hlike.frailty (H)");
         }
-        step_b_factored = true;
 
         // 4 & 5. First and second derivatives w.r.t. theta
         if (use_precond) {
@@ -5640,7 +5687,7 @@ SEXP fhl_fit_competing_risks_impl(
                                     for (int b = 0; b < m_s; ++b) {
                                         const double m2ba = M2(b, a);
                                         if (m2ba != 0.0) {
-                                            acc_tp += T_pure_tensor[((a * m_s + c) * m_s + d) * m_s + b] * m1cd * m2ba;
+                                            acc_tp += T_pure_tensor[cr_idx4(a, c, d, b, m_s)] * m1cd * m2ba;
                                         }
                                     }
                                 }
@@ -5688,7 +5735,7 @@ SEXP fhl_fit_competing_risks_impl(
                                     const double *col2 = sbuf.col(b * n + col_j).data() + d * n;
                                     for (int row_i = 0; row_i < n; ++row_i) acc += col1[row_i] * col2[row_i];
                                 }
-                                ws.S_block_tr[((a * m_s + c) * m_s + d) * m_s + b] = acc;
+                                ws.S_block_tr[cr_idx4(a, c, d, b, m_s)] = acc;
                             }
                         }
                     }
@@ -6191,7 +6238,7 @@ SEXP fhl_fit_competing_risks_impl(
                                 if (acb == 0.0) continue;
                                 for (int d = 0; d < m_s; ++d) {
                                     const double bda = B[d + static_cast<std::size_t>(m_s) * a];
-                                    if (bda != 0.0) tr_HdH += acb * bda * ws.S_block_tr[((a * m_s + c) * m_s + d) * m_s + b];
+                                    if (bda != 0.0) tr_HdH += acb * bda * ws.S_block_tr[cr_idx4(a, c, d, b, m_s)];
                                 }
                             }
                         }
@@ -6579,7 +6626,6 @@ SEXP fhl_fit_competing_risks_impl(
             const double inv_th = 1.0 / th;
             const double th_m2 = inv_th * inv_th;
             const double th_m3 = th_m2 * inv_th;
-            const double th_m4 = th_m3 * inv_th;
             const int nth_br = (n >= 64) ? ws.nth : 1;
             (void)nth_br;
 
@@ -6595,7 +6641,7 @@ SEXP fhl_fit_competing_risks_impl(
             }
             for (int j = 0; j < n; ++j) {
                 if (!ws.ok_flags[static_cast<std::size_t>(j)]) {
-                    Rf_error("uniroot failed in hlike.frailty (order=2): endpoint values not of opposite sign");
+                    fhl::throw_error("uniroot failed in hlike.frailty (order=2): endpoint values not of opposite sign");
                 }
             }
 
@@ -6603,31 +6649,33 @@ SEXP fhl_fit_competing_risks_impl(
             for (int j = 0; j < n; ++j) {
                 const double evt = std::exp(ws.v_tilda[static_cast<std::size_t>(j)]);
                 const double Aj = evt * ws.mu_sum_cl[static_cast<std::size_t>(j)];
-                const double Aj2 = Aj * Aj;
                 const double denom = Aj + inv_th;
-                const double d_m3 = 1.0 / (denom * denom * denom);
-                const double d_m4 = d_m3 / denom;
-                const double d_m5 = d_m4 / denom;
+                const double inv_d = 1.0 / denom;
+                const double r = Aj * inv_d;
+                const double r2 = r * r;
+                const double d_m2 = inv_d * inv_d;
+                const double d_m3 = d_m2 * inv_d;
                 if (!exact_deriv) {
-                    trace_dS += 6.0 * Aj * th_m2 * d_m3 - 15.0 * Aj2 * th_m2 * d_m4;
-                    trace_d2S += 12.0 * Aj * th_m3 * d_m3 - 18.0 * Aj * th_m4 * d_m4 -
-                                 30.0 * Aj2 * th_m3 * d_m4 + 60.0 * Aj2 * th_m4 * d_m5;
+                    const double q_th = th_m2 * inv_d;
+                    const double q_th2 = q_th * inv_d;
+                    trace_dS += (6.0 * r - 15.0 * r2) * q_th2;
+                    trace_d2S += (12.0 * r - 30.0 * r2) * (th_m3 * d_m2) +
+                                 (-18.0 * r + 60.0 * r2) * (q_th * q_th * inv_d);
                 } else {
-                    const double d_m2 = 1.0 / (denom * denom);
                     const double edmu = evt * ws.dmu0_cl[static_cast<std::size_t>(j)];
-                    const double dvt = (ws.v_tilda[static_cast<std::size_t>(j)] * th_m2 - edmu) / denom;
+                    const double dvt = (ws.v_tilda[static_cast<std::size_t>(j)] * th_m2 - edmu) * inv_d;
                     const double dAj = Aj * dvt + edmu;
-                    const double dF_dAj = 3.0 * d_m2 - 16.0 * Aj * d_m3 + 15.0 * Aj2 * d_m4;
-                    const double dF_dth_part = 6.0 * Aj * th_m2 * d_m3 - 15.0 * Aj2 * th_m2 * d_m4;
+                    const double dF_dAj = (3.0 - 16.0 * r + 15.0 * r2) * d_m2;
+                    const double dF_dth_part = (6.0 * r - 15.0 * r2) * (th_m2 * d_m2);
                     trace_dS += dF_dth_part + dF_dAj * dAj;
 
                     const double ed2mu = evt * (dvt * ws.dmu0_cl[static_cast<std::size_t>(j)] + ws.d2mu0_cl[static_cast<std::size_t>(j)]);
-                    const double d2vt = ((2.0 * dvt * th_m2 - 2.0 * ws.v_tilda[static_cast<std::size_t>(j)] * th_m3) - ed2mu - dvt * dAj) / denom;
+                    const double d2vt = ((2.0 * dvt * th_m2 - 2.0 * ws.v_tilda[static_cast<std::size_t>(j)] * th_m3) - ed2mu - dvt * dAj) * inv_d;
                     const double d2Aj = dAj * dvt + Aj * d2vt + ed2mu;
-                    const double d2F_dAj2 = -22.0 * d_m3 + 78.0 * Aj * d_m4 - 60.0 * Aj2 * d_m5;
-                    const double d2F_dAjdth = 6.0 * th_m2 * d_m3 - 48.0 * Aj * th_m2 * d_m4 + 60.0 * Aj2 * th_m2 * d_m5;
-                    const double d2F_dth2_part = -(12.0 * Aj * th_m3 * d_m3 - 18.0 * Aj * th_m4 * d_m4 -
-                                                   30.0 * Aj2 * th_m3 * d_m4 + 60.0 * Aj2 * th_m4 * d_m5);
+                    const double d2F_dAj2 = (-22.0 + 78.0 * r - 60.0 * r2) * d_m3;
+                    const double d2F_dAjdth = (6.0 - 48.0 * r + 60.0 * r2) * (th_m2 * d_m3);
+                    const double d2F_dth2_part = -((12.0 * r - 30.0 * r2) * (th_m3 * d_m2) +
+                                                   (-18.0 * r + 60.0 * r2) * (th_m2 * inv_d) * (th_m2 * d_m2));
                     const double d2F_tot = d2F_dth2_part + 2.0 * d2F_dAjdth * dAj + d2F_dAj2 * (dAj * dAj) + dF_dAj * d2Aj;
                     trace_d2S += -d2F_tot;
                 }
@@ -6635,7 +6683,7 @@ SEXP fhl_fit_competing_risks_impl(
             G_theta_ord2 = ws.G_theta[0] - trace_dS / 24.0;
             const double H_theta_ord2 = ws.H_theta[0] - trace_d2S / 24.0;
             if (!R_FINITE(G_theta_ord2) || !R_FINITE(H_theta_ord2)) {
-                Rf_error("dispersion Newton step not ascent (Hessian not negative definite)");
+                fhl::throw_error("dispersion Newton step not ascent (Hessian not negative definite)");
             }
             if (th <= kCrThetaMin + 1e-12 && G_theta_ord2 <= 0.0) {
                 ws.theta_next[0] = kCrThetaMin;
@@ -6723,7 +6771,7 @@ SEXP fhl_fit_competing_risks_impl(
                     }
                     if (use_precond) ws.update_h_sc_bz();
                     if (!ws.factor_and_invert_1buf(use_precond, logdet_H_curr)) {
-                        Rf_error("Singular matrix in hlike.frailty (H)");
+                        fhl::throw_error("Singular matrix in hlike.frailty (H)");
                     }
                 }
             }
@@ -6752,7 +6800,7 @@ SEXP fhl_fit_competing_risks_impl(
     bool post_precond = false;
     if (converge) {
         if (!ws.solver.solve_inv(ws.theta_curr.data(), ws.SigmaInv.data(), m_s)) {
-            Rf_error("Covariance matrix Sigma(theta) is not positive definite in hlike.frailty");
+            fhl::throw_error("Covariance matrix Sigma(theta) is not positive definite in hlike.frailty");
         }
         if (cov_type >= 2 &&
             cr_sigma_eig(m_s, ws.theta_curr.data(), true, ws.eig_vals_curr.data(), ws.eig_vecs_curr.data()) &&
@@ -6799,20 +6847,18 @@ SEXP fhl_fit_competing_risks_impl(
         }
         if (post_precond) ws.update_h_sc_bz();
         if (!ws.factor_and_invert_1buf(post_precond, logdet_H_curr)) {
-            Rf_error("Singular matrix in hlike.frailty (H)");
+            fhl::throw_error("Singular matrix in hlike.frailty (H)");
         }
     } else if (last_used_precond) {
         post_precond = true;
     }
-    (void)step_b_factored;
 
+    fhl::ProtectGuard pg;
     SEXP H0_s = R_NilValue;
     SEXP H_s = R_NilValue;
-    int n_prot_h = 0;
     if (!compact_ret) {
-        H0_s = PROTECT(Rf_allocMatrix(REALSXP, dim_H, dim_H));
-        H_s = PROTECT(Rf_allocMatrix(REALSXP, dim_H, dim_H));
-        n_prot_h = 2;
+        H0_s = pg.protect(Rf_allocMatrix(REALSXP, dim_H, dim_H));
+        H_s = pg.protect(Rf_allocMatrix(REALSXP, dim_H, dim_H));
         Eigen::Map<Eigen::MatrixXd> H0m(REAL(H0_s), dim_H, dim_H);
         Eigen::Map<Eigen::MatrixXd> Hm(REAL(H_s), dim_H, dim_H);
         H0m.setZero();
@@ -6929,37 +6975,39 @@ SEXP fhl_fit_competing_risks_impl(
                 ws.delta_sum_cl[static_cast<std::size_t>(j)],
                 ws.mu_sum_cl[static_cast<std::size_t>(j)], inv_th_fin, ok_j
             );
-            if (!ok_j) Rf_error("uniroot failed in hlike.frailty (order=2 post-processing)");
+            if (!ok_j) fhl::throw_error("uniroot failed in hlike.frailty (order=2 post-processing)");
             const double Aj = std::exp(vt_j) * ws.mu_sum_cl[static_cast<std::size_t>(j)];
             const double denom = Aj + inv_th_fin;
-            Fh_final += 3.0 * Aj / (denom * denom) - 5.0 * (Aj * Aj) / (denom * denom * denom);
+            const double inv_d = 1.0 / denom;
+            const double r = Aj * inv_d;
+            Fh_final += (3.0 * r - 5.0 * r * r) * inv_d;
         }
     }
     const double s_bv = Ahp - Fh_final / 24.0;
     if (exact_deriv && order == 2) rAIC = -2.0 * s_bv + 2.0 * static_cast<double>(s);
 
-    SEXP out = PROTECT(Rf_allocVector(VECSXP, 16));
-    SEXP beta_i_s = PROTECT(Rf_allocMatrix(REALSXP, p, m));
-    std::copy_n(ws.beta_curr.data(), mp, REAL(beta_i_s));
+    SEXP out = pg.protect(Rf_allocVector(VECSXP, 16));
+    SEXP beta_i_s = pg.protect(Rf_allocMatrix(REALSXP, p, m));
+    std::copy_n(ws.beta_curr.data(), static_cast<std::size_t>(mp), REAL(beta_i_s));
     SET_VECTOR_ELT(out, 0, beta_i_s);
 
-    SEXP theta_i_s = PROTECT(Rf_allocMatrix(REALSXP, m_s, m_s));
-    std::copy_n(ws.theta_curr.data(), m_s * m_s, REAL(theta_i_s));
+    SEXP theta_i_s = pg.protect(Rf_allocMatrix(REALSXP, m_s, m_s));
+    std::copy_n(ws.theta_curr.data(), static_cast<std::size_t>(m_s) * static_cast<std::size_t>(m_s), REAL(theta_i_s));
     SET_VECTOR_ELT(out, 1, theta_i_s);
 
-    SEXP v_i_s = PROTECT(Rf_allocMatrix(REALSXP, n, m_s));
-    std::copy_n(ws.v_curr.data(), dim_Z, REAL(v_i_s));
+    SEXP v_i_s = pg.protect(Rf_allocMatrix(REALSXP, n, m_s));
+    std::copy_n(ws.v_curr.data(), static_cast<std::size_t>(dim_Z), REAL(v_i_s));
     SET_VECTOR_ELT(out, 2, v_i_s);
 
     SET_VECTOR_ELT(out, 3, H_s);
     SET_VECTOR_ELT(out, 4, H0_s);
 
-    SEXP beta_se_s = PROTECT(Rf_allocVector(REALSXP, mp));
+    SEXP beta_se_s = pg.protect(Rf_allocVector(REALSXP, mp));
     double *se_p = REAL(beta_se_s);
-    for (int j = 0; j < mp; ++j) se_p[j] = std::sqrt(ws.S_inv(j, j));
+    for (int j = 0; j < mp; ++j) se_p[j] = std::sqrt(std::max(0.0, ws.S_inv(j, j)));
     SET_VECTOR_ELT(out, 5, beta_se_s);
 
-    SEXP lam0_list_s = PROTECT(Rf_allocVector(VECSXP, m));
+    SEXP lam0_list_s = pg.protect(Rf_allocVector(VECSXP, m));
     for (int k = 0; k < m; ++k) {
         const int ny = ws.num_ys[static_cast<std::size_t>(k)];
         SEXP lk = PROTECT(Rf_allocVector(REALSXP, ny));
@@ -6979,7 +7027,7 @@ SEXP fhl_fit_competing_risks_impl(
     SET_VECTOR_ELT(out, 14, Rf_ScalarReal(s_bv));
     SET_VECTOR_ELT(out, 15, Rf_ScalarReal(Fh_final));
 
-    UNPROTECT(6 + n_prot_h);
+    pg.release();
     return out;
 }
 
@@ -6987,24 +7035,24 @@ SEXP fhl_fit_subhazard_null_impl(
     SEXP X_s, SEXP time_s, SEXP index_s,
     SEXP y1_s, SEXP d1_s, SEXP ipcw_left_s
 ) {
-    if (!Rf_isMatrix(X_s) || !Rf_isReal(X_s)) Rf_error("X must be a numeric matrix in fhl_fit_subhazard_null");
-    if (!Rf_isReal(time_s) || !Rf_isInteger(index_s)) Rf_error("Invalid time/index in fhl_fit_subhazard_null");
+    if (!Rf_isMatrix(X_s) || !Rf_isReal(X_s)) fhl::throw_error("X must be a numeric matrix in fhl_fit_subhazard_null");
+    if (!Rf_isReal(time_s) || !Rf_isInteger(index_s)) fhl::throw_error("Invalid time/index in fhl_fit_subhazard_null");
     if ((TYPEOF(y1_s) != REALSXP && TYPEOF(y1_s) != INTSXP) ||
         (TYPEOF(d1_s) != REALSXP && TYPEOF(d1_s) != INTSXP)) {
-        Rf_error("y1 and d1 must be numeric vectors in fhl_fit_subhazard_null");
+        fhl::throw_error("y1 and d1 must be numeric vectors in fhl_fit_subhazard_null");
     }
-    if (Rf_length(ipcw_left_s) != 1) Rf_error("ipcw_left must be scalar in fhl_fit_subhazard_null");
+    if (Rf_length(ipcw_left_s) != 1) fhl::throw_error("ipcw_left must be scalar in fhl_fit_subhazard_null");
 
     const int N = Rf_nrows(X_s);
     const int p = Rf_ncols(X_s);
     const int ny = LENGTH(y1_s);
     const int ipcw_left_raw = Rf_asInteger(ipcw_left_s);
     if (ipcw_left_raw == NA_INTEGER) {
-        Rf_error("ipcw_left must be a non-NA logical or integer scalar in fhl_fit_subhazard_null");
+        fhl::throw_error("ipcw_left must be a non-NA logical or integer scalar in fhl_fit_subhazard_null");
     }
     const int ipcw_left = (ipcw_left_raw != 0) ? 1 : 0;
     if (N <= 0 || p <= 0 || ny <= 0 || LENGTH(time_s) != N || LENGTH(index_s) != N || LENGTH(d1_s) != ny) {
-        Rf_error("Invalid dimensions in fhl_fit_subhazard_null");
+        fhl::throw_error("Invalid dimensions in fhl_fit_subhazard_null");
     }
 
     const double *X = REAL(X_s);
@@ -7013,18 +7061,18 @@ SEXP fhl_fit_subhazard_null_impl(
     const std::size_t np_sz = static_cast<std::size_t>(N) * static_cast<std::size_t>(p);
     for (std::size_t idx = 0; idx < np_sz; ++idx) {
         if (!R_FINITE(X[idx])) {
-            Rf_error("X contains non-finite values in fhl_fit_subhazard_null");
+            fhl::throw_error("X contains non-finite values in fhl_fit_subhazard_null");
         }
     }
     for (int i = 0; i < N; ++i) {
         if (!R_FINITE(time_p[i]) || time_p[i] < 0.0) {
-            Rf_error("time contains invalid or non-finite values in fhl_fit_subhazard_null");
+            fhl::throw_error("time contains invalid or non-finite values in fhl_fit_subhazard_null");
         }
         if (i > 0 && time_p[i] < time_p[i - 1]) {
-            Rf_error("time must be sorted in non-decreasing order in fhl_fit_subhazard_null");
+            fhl::throw_error("time must be sorted in non-decreasing order in fhl_fit_subhazard_null");
         }
         if (index_p[i] == NA_INTEGER || index_p[i] < 0) {
-            Rf_error("index contains invalid or negative values in fhl_fit_subhazard_null");
+            fhl::throw_error("index contains invalid or negative values in fhl_fit_subhazard_null");
         }
     }
     std::vector<double> yk_buf, dk_buf;
@@ -7032,10 +7080,10 @@ SEXP fhl_fit_subhazard_null_impl(
     const double *dk = cr_real_ptr(d1_s, dk_buf);
     for (int j = 0; j < ny; ++j) {
         if (!R_FINITE(yk[j]) || yk[j] < 0.0 || (j > 0 && yk[j] < yk[j - 1])) {
-            Rf_error("Invalid event times y1 in fhl_fit_subhazard_null");
+            fhl::throw_error("Invalid event times y1 in fhl_fit_subhazard_null");
         }
         if (!R_FINITE(dk[j]) || dk[j] <= 0.0) {
-            Rf_error("Invalid event counts d1 in fhl_fit_subhazard_null");
+            fhl::throw_error("Invalid event counts d1 in fhl_fit_subhazard_null");
         }
     }
 
@@ -7053,8 +7101,10 @@ SEXP fhl_fit_subhazard_null_impl(
 
     const int nth = fhl::fhl_omp_threads();
     std::vector<CRRiskWorkspace> risk_pool(static_cast<std::size_t>(nth));
-    std::vector<double> tmp_N_pool(static_cast<std::size_t>(nth) * static_cast<std::size_t>(N));
-    risk_pool[0].ensure(N, ny);
+    std::vector<double> tmp_N_pool(fhl::checked_mul_size(static_cast<std::size_t>(nth), static_cast<std::size_t>(N), "subhazard_null::tmp_N_pool"));
+    for (int tid = 0; tid < nth; ++tid) {
+        risk_pool[static_cast<std::size_t>(tid)].ensure(N, ny);
+    }
 
     std::vector<double> G_obs(static_cast<std::size_t>(N)), g_y(static_cast<std::size_t>(ny)), u_ipcw(static_cast<std::size_t>(N));
     cr_compute_km_censoring(time_p, index_p, N, yk, ny, ipcw_left, G_obs.data(), g_y.data(), risk_pool[0]);
@@ -7090,7 +7140,7 @@ SEXP fhl_fit_subhazard_null_impl(
         }
         if (!ok_state) {
             if (has_valid) { use_valid_fallback = true; break; }
-            Rf_error("Non-finite exp(eta) in fhl_fit_subhazard_null");
+            fhl::throw_error("Non-finite exp(eta) in fhl_fit_subhazard_null");
         }
         cr_risk_backward(hi.data(), N, ny, 1, u_ipcw.data(), g_y.data(), exp_eta.data(), denom.data(), risk_pool[0]);
 
@@ -7100,7 +7150,7 @@ SEXP fhl_fit_subhazard_null_impl(
             const double dj = denom[static_cast<std::size_t>(j)];
             if (!R_FINITE(dj) || dj <= 0.0) {
                 if (has_valid) { ok_state = false; break; }
-                Rf_error("Non-positive risk-set denominator in fhl_fit_subhazard_null");
+                fhl::throw_error("Non-positive risk-set denominator in fhl_fit_subhazard_null");
             }
             ll_curr -= dk[j] * std::log(dj);
             lam0[static_cast<std::size_t>(j)] = dk[j] / dj;
@@ -7108,7 +7158,7 @@ SEXP fhl_fit_subhazard_null_impl(
         }
         if (!ok_state || !R_FINITE(ll_curr)) {
             if (has_valid) { use_valid_fallback = true; break; }
-            Rf_error("Non-finite likelihood in fhl_fit_subhazard_null");
+            fhl::throw_error("Non-finite likelihood in fhl_fit_subhazard_null");
         }
         cr_risk_forward(hi.data(), N, ny, 1, u_ipcw.data(), g_y.data(), lam0.data(), Lambda_0.data(), risk_pool[0]);
 
@@ -7125,7 +7175,7 @@ SEXP fhl_fit_subhazard_null_impl(
         );
         if (!grad.allFinite() || !H_XX.allFinite() || !solver.solve_inv(H_XX.data(), H_inv.data(), p)) {
             if (has_valid) { use_valid_fallback = true; break; }
-            Rf_error("Singular matrix H in subHazard null fit");
+            fhl::throw_error("Singular matrix H in subHazard null fit");
         }
         has_valid = true;
         beta_valid = beta;
@@ -7133,12 +7183,12 @@ SEXP fhl_fit_subhazard_null_impl(
         H_valid = H_XX;
 
         step.noalias() = H_inv * grad;
-        if (!step.allFinite() || step.cwiseAbs().maxCoeff() > kNullMonotoneCap) {
+        if (!step.allFinite()) {
             use_valid_fallback = true;
             break;
         }
-
-        double step_scale = 1.0;
+        const double step_inf = step.cwiseAbs().maxCoeff();
+        double step_scale = (step_inf > kNullMonotoneCap) ? (kNullMonotoneCap / step_inf) : 1.0;
         bool accept = false;
         for (int hs = 0; hs < 24; ++hs) {
             beta_try = beta + step_scale * step;
@@ -7211,7 +7261,7 @@ SEXP fhl_fit_subhazard_null_impl(
             if (!R_FINITE(logdet_H0)) ok_final = false;
         }
         if (!ok_final) {
-            if (!has_valid) Rf_error("Non-positive-definite or asymmetric matrix in competing risks logdet");
+            if (!has_valid) fhl::throw_error("Non-positive-definite or asymmetric matrix in competing risks logdet");
             beta = beta_valid;
             ll_0 = ll_valid;
             H_XX = H_valid;
@@ -7221,17 +7271,18 @@ SEXP fhl_fit_subhazard_null_impl(
     }
     const double loglik_noFrailty = ll_0 - 0.5 * (logdet_H0 - static_cast<double>(p) * std::log(kTwoPi));
 
-    SEXP out = PROTECT(Rf_allocVector(VECSXP, 5));
-    SEXP beta_out = PROTECT(Rf_allocVector(REALSXP, p));
-    std::copy_n(beta.data(), p, REAL(beta_out));
+    fhl::ProtectGuard pg;
+    SEXP out = pg.protect(Rf_allocVector(VECSXP, 5));
+    SEXP beta_out = pg.protect(Rf_allocVector(REALSXP, p));
+    std::copy_n(beta.data(), static_cast<std::size_t>(p), REAL(beta_out));
     SET_VECTOR_ELT(out, 0, beta_out);
     SET_VECTOR_ELT(out, 1, Rf_ScalarReal(ll_0));
-    SEXP H_out = PROTECT(Rf_allocMatrix(REALSXP, p, p));
-    std::copy_n(H_XX.data(), p * p, REAL(H_out));
+    SEXP H_out = pg.protect(Rf_allocMatrix(REALSXP, p, p));
+    std::copy_n(H_XX.data(), fhl::checked_mul_size(static_cast<std::size_t>(p), static_cast<std::size_t>(p), "subhazard_null::H_out"), REAL(H_out));
     SET_VECTOR_ELT(out, 2, H_out);
     SET_VECTOR_ELT(out, 3, Rf_ScalarReal(loglik_noFrailty));
     SET_VECTOR_ELT(out, 4, Rf_ScalarInteger(conv));
-    UNPROTECT(3);
+    pg.release();
     return out;
 }
 

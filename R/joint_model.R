@@ -183,16 +183,17 @@ jmfit2 <- function(jm1, jm2, data_conti, data_surv, Maxiter = 200,
   convergence <- c_fit[[8L]]
   converged_flag <- is.finite(convergence) && (convergence <= 1e-4)
   t_value <- beta_h / se_beh
-  p_value <- 2 * (1 - pnorm(abs(t_value)))
+  p_value <- 2 * pnorm(abs(t_value), lower.tail = FALSE)
 
-  print("iterations : ")
-  print(i)
-  print("convergence : ")
-  print(convergence)
-  if (converged_flag) {
-    print("converged")
-  } else {
-    print("did not converge")
+  verbose <- fhl_is_verbose()
+  if (verbose) {
+    print("iterations : ")
+    print(i)
+    print("convergence : ")
+    print(convergence)
+    print(if (converged_flag) "converged" else "did not converge")
+  }
+  if (!converged_flag) {
     warning(sprintf("jmfit did not converge within %d iterations (final error = %s)",
                     as.integer(i), format(convergence, digits = 4)))
   }
@@ -212,11 +213,12 @@ jmfit2 <- function(jm1, jm2, data_conti, data_surv, Maxiter = 200,
   )
   class(res) <- "jmfit"
 
-  print("Estimates for fixed effects")
-  print(round(res$F.Est, digits = 5))
-
-  print("Estimates for dispersion parameters")
-  print(round(res$D.Est, digits = 5))
+  if (verbose) {
+    print("Estimates for fixed effects")
+    print(round(res$F.Est, digits = 5))
+    print("Estimates for dispersion parameters")
+    print(round(res$D.Est, digits = 5))
+  }
   res
 }
 
@@ -277,16 +279,17 @@ jmfit3 <- function(jm1, jm2, jm3, data_conti, data_surv, Maxiter = 200,
   convergence <- c_fit[[9L]]
   converged_flag <- is.finite(convergence) && (convergence <= 1e-4)
   t_value <- beta_h / se_beh
-  p_value <- 2 * (1 - pnorm(abs(t_value)))
+  p_value <- 2 * pnorm(abs(t_value), lower.tail = FALSE)
 
-  print("iterations : ")
-  print(i)
-  print("convergence : ")
-  print(convergence)
-  if (converged_flag) {
-    print("converged")
-  } else {
-    print("did not converge")
+  verbose <- fhl_is_verbose()
+  if (verbose) {
+    print("iterations : ")
+    print(i)
+    print("convergence : ")
+    print(convergence)
+    print(if (converged_flag) "converged" else "did not converge")
+  }
+  if (!converged_flag) {
     warning(sprintf("jmfit did not converge within %d iterations (final error = %s)",
                     as.integer(i), format(convergence, digits = 4)))
   }
@@ -307,11 +310,12 @@ jmfit3 <- function(jm1, jm2, jm3, data_conti, data_surv, Maxiter = 200,
   )
   class(res) <- "jmfit"
 
-  print("Estimates for fixed effects")
-  print(round(res$F.Est, digits = 5))
-
-  print("Estimates for dispersion parameters")
-  print(round(res$D.Est, digits = 5))
+  if (verbose) {
+    print("Estimates for fixed effects")
+    print(round(res$F.Est, digits = 5))
+    print("Estimates for dispersion parameters")
+    print(round(res$D.Est, digits = 5))
+  }
   res
 }
 
@@ -367,16 +371,17 @@ jmfit_FM <- function(jm1, jm2, data_conti, data_surv, Maxiter = 200,
   converged_flag <- is.finite(convergence) && (convergence <= 1e-6)
 
   t_value <- beta_h / se_beh
-  p_value <- 2 * (1 - pnorm(abs(t_value)))
+  p_value <- 2 * pnorm(abs(t_value), lower.tail = FALSE)
 
-  print("iterations : ")
-  print(i)
-  print("convergence : ")
-  print(convergence)
-  if (converged_flag) {
-    print("converged")
-  } else {
-    print("did not converge")
+  verbose <- fhl_is_verbose()
+  if (verbose) {
+    print("iterations : ")
+    print(i)
+    print("convergence : ")
+    print(convergence)
+    print(if (converged_flag) "converged" else "did not converge")
+  }
+  if (!converged_flag) {
     warning(sprintf("jmfit_FM did not converge within %d iterations (final error = %s)",
                     as.integer(i), format(convergence, digits = 4)))
   }
@@ -387,15 +392,19 @@ jmfit_FM <- function(jm1, jm2, data_conti, data_surv, Maxiter = 200,
   D.Est <- cbind(alpha_h, rho_h)
   colnames(D.Est) <- c("alpha_h", "rho_h")
   V.Est <- as.vector(v_h0)
-
-  print(F.Est)
-  print(D.Est)
-
   h.like <- cbind(h0, hp, p.bvh)
-  print(h.like)
-
   AIC <- cbind(cAIC, rAIC)
-  print(AIC)
+
+  if (verbose) {
+    print("Estimates for fixed effects")
+    print(round(F.Est, digits = 5))
+    print("Estimates for dispersion parameters")
+    print(round(D.Est, digits = 5))
+    print("Likelihood")
+    print(round(h.like, digits = 5))
+    print("AIC")
+    print(round(AIC, digits = 5))
+  }
 
   res <- list(
     F.Est = F.Est, D.Est = D.Est, V.Est = V.Est,
@@ -449,7 +458,7 @@ print.jmfit <- function(x, digits = 5, ...) {
     fnms <- names(x$formulas)
     for (k in seq_along(x$formulas)) {
       lbl <- if (!is.null(fnms)) fhl_jmfit_submodel_label(fnms[k], k) else sprintf("Submodel %d", k)
-      cat("  ", lbl, ": ", paste(deparse(x$formulas[[k]]), collapse = " "), "\n", sep = "")
+      cat("  ", lbl, ": ", deparse1(x$formulas[[k]]), "\n", sep = "")
     }
   }
   if (!is.null(x$iter)) {
@@ -492,9 +501,12 @@ print.jmfit <- function(x, digits = 5, ...) {
   if (!is.null(x$V.Est) && length(x$V.Est) > 0L) {
     v_fin <- x$V.Est[is.finite(x$V.Est)]
     if (length(v_fin) > 0L) {
+      m_v <- mean(v_fin)
+      if (abs(m_v) < 0.5 * 10^(-digits)) m_v <- 0
+      sd_v <- if (length(v_fin) > 1L) stats::sd(v_fin) else NA_real_
       cat(sprintf(
         "\nRandom effects (V.Est): %d clusters (mean = %.*f, sd = %.*f)\n",
-        length(x$V.Est), digits, mean(v_fin), digits, stats::sd(v_fin)
+        length(x$V.Est), digits, m_v, digits, sd_v
       ))
     }
   }
@@ -509,7 +521,7 @@ summary.jmfit <- function(object, ...) {
       Min.   = min(v_fin),
       Median = stats::median(v_fin),
       Mean   = mean(v_fin),
-      SD     = stats::sd(v_fin),
+      SD     = if (length(v_fin) > 1L) stats::sd(v_fin) else NA_real_,
       Max.   = max(v_fin)
     )
   } else {
@@ -539,7 +551,7 @@ print.summary.jmfit <- function(x, digits = 5, ...) {
     fnms <- names(x$formulas)
     for (k in seq_along(x$formulas)) {
       lbl <- if (!is.null(fnms)) fhl_jmfit_submodel_label(fnms[k], k) else sprintf("Submodel %d", k)
-      cat("  ", lbl, ": ", paste(deparse(x$formulas[[k]]), collapse = " "), "\n", sep = "")
+      cat("  ", lbl, ": ", deparse1(x$formulas[[k]]), "\n", sep = "")
     }
   }
   if (!is.null(x$iter)) {

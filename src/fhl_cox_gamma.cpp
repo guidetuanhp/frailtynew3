@@ -22,9 +22,9 @@ inline const double *gamma_real_ptr(SEXP s, std::vector<double> &scratch) {
                 (ip[i] == NA_INTEGER) ? NA_REAL : static_cast<double>(ip[i]);
         }
     } else {
-        SEXP s_r = PROTECT(Rf_coerceVector(s, REALSXP));
-        std::memcpy(scratch.data(), REAL(s_r), static_cast<std::size_t>(len) * sizeof(double));
-        UNPROTECT(1);
+        fhl::ProtectGuard pg;
+        SEXP s_r = pg.protect(Rf_coerceVector(s, REALSXP));
+        if (len > 0) std::memcpy(scratch.data(), REAL(s_r), static_cast<std::size_t>(len) * sizeof(double));
     }
     return scratch.data();
 }
@@ -2041,6 +2041,7 @@ int gamma_pg_core(
                 ws.iD_diag[static_cast<std::size_t>(r)] = ia0;
                 ws.v_h0_eff[static_cast<std::size_t>(r)] = v_h0[r];
                 const double iu = std::exp(v_h0[r]);
+                if (!std::isfinite(iu) || iu <= 0.0) return 0;
                 ws.iu_h0[static_cast<std::size_t>(r)] = iu;
                 ws.U_diag0[static_cast<std::size_t>(r)] = ia0 * iu;
                 ws.d_diag0[static_cast<std::size_t>(r)] = a0 / iu;
@@ -2063,11 +2064,15 @@ int gamma_pg_core(
         }
         fhl::z_mv(xzv, ws.v_h0_eff.data(), ws.zv.data());
         for (int i = 0; i < n; ++i) {
-            ws.expeta[static_cast<std::size_t>(i)] = std::exp(ws.xb[static_cast<std::size_t>(i)] + ws.zv[static_cast<std::size_t>(i)]);
+            const double ev = std::exp(ws.xb[static_cast<std::size_t>(i)] + ws.zv[static_cast<std::size_t>(i)]);
+            if (!std::isfinite(ev)) return 0;
+            ws.expeta[static_cast<std::size_t>(i)] = ev;
         }
         fhl::risk_backward(ws.risk, ws.expeta.data(), ws.tM_exp.data(), ws.risk_ws);
         for (int r = 0; r < m; ++r) {
-            const double c0 = di[r] / ws.tM_exp[static_cast<std::size_t>(r)];
+            const double den = ws.tM_exp[static_cast<std::size_t>(r)];
+            if (!std::isfinite(den) || den <= 0.0) return 0;
+            const double c0 = di[r] / den;
             ws.cla0[static_cast<std::size_t>(r)] = c0;
             ws.as_vec[static_cast<std::size_t>(r)] = (c0 * c0) / di[r];
         }
@@ -2199,6 +2204,7 @@ int gamma_pg_core(
             if (ws.act_q_flag[static_cast<std::size_t>(r)]) {
                 v_h[r] = ws.v_h0_eff[static_cast<std::size_t>(r)] + ws.step[static_cast<std::size_t>(p + r)];
                 const double uh = std::exp(v_h[r]);
+                if (!std::isfinite(uh) || uh <= 0.0) return 0;
                 u_h_out[r] = uh;
                 U_diag_out[r] = ws.iD_diag[static_cast<std::size_t>(r)] * uh;
             } else {
@@ -2223,10 +2229,16 @@ int gamma_pg_core(
             std::fill_n(ws.xb.data(), n, 0.0);
         }
         fhl::z_mv(xzv, v_h, ws.zv.data());
-        for (int i = 0; i < n; ++i) ws.expeta[static_cast<std::size_t>(i)] = std::exp(ws.xb[static_cast<std::size_t>(i)] + ws.zv[static_cast<std::size_t>(i)]);
+        for (int i = 0; i < n; ++i) {
+            const double ev = std::exp(ws.xb[static_cast<std::size_t>(i)] + ws.zv[static_cast<std::size_t>(i)]);
+            if (!std::isfinite(ev)) return 0;
+            ws.expeta[static_cast<std::size_t>(i)] = ev;
+        }
         fhl::risk_backward(ws.risk, ws.expeta.data(), ws.tM_exp.data(), ws.risk_ws);
         for (int r = 0; r < m; ++r) {
-            const double c0 = di[r] / ws.tM_exp[static_cast<std::size_t>(r)];
+            const double den = ws.tM_exp[static_cast<std::size_t>(r)];
+            if (!std::isfinite(den) || den <= 0.0) return 0;
+            const double c0 = di[r] / den;
             ws.cla0[static_cast<std::size_t>(r)] = c0;
             ws.as_vec[static_cast<std::size_t>(r)] = (c0 * c0) / di[r];
         }
@@ -2253,7 +2265,7 @@ int gamma_pg_core(
         }
         if (!inv_ok) return 0;
         for (int j = 0; j < p; ++j) {
-            se_beta_h[j] = std::sqrt(ws.Hinv[static_cast<std::size_t>(j) + static_cast<std::size_t>(j) * static_cast<std::size_t>(k_tot)]);
+            se_beta_h[j] = std::sqrt(std::max(0.0, ws.Hinv[static_cast<std::size_t>(j) + static_cast<std::size_t>(j) * static_cast<std::size_t>(k_tot)]));
         }
         if (Hinv_out) std::copy_n(ws.Hinv.data(), kk_len, Hinv_out);
 
@@ -2381,6 +2393,7 @@ int gamma_pg_core(
             if (ws.act_q_flag[static_cast<std::size_t>(r)]) {
                 v_h[r] = ws.v_h0_eff[static_cast<std::size_t>(r)] + ws.step[static_cast<std::size_t>(p + r)];
                 const double uh = std::exp(v_h[r]);
+                if (!std::isfinite(uh) || uh <= 0.0) return 0;
                 u_h_out[r] = uh;
                 U_diag_out[r] = ws.iD_diag[static_cast<std::size_t>(r)] * uh;
             } else {
@@ -2405,10 +2418,16 @@ int gamma_pg_core(
             std::fill_n(ws.xb.data(), n, 0.0);
         }
         fhl::z_mv(xzv, v_h, ws.zv.data());
-        for (int i = 0; i < n; ++i) ws.expeta[static_cast<std::size_t>(i)] = std::exp(ws.xb[static_cast<std::size_t>(i)] + ws.zv[static_cast<std::size_t>(i)]);
+        for (int i = 0; i < n; ++i) {
+            const double ev = std::exp(ws.xb[static_cast<std::size_t>(i)] + ws.zv[static_cast<std::size_t>(i)]);
+            if (!std::isfinite(ev)) return 0;
+            ws.expeta[static_cast<std::size_t>(i)] = ev;
+        }
         fhl::risk_backward(ws.risk, ws.expeta.data(), ws.tM_exp.data(), ws.risk_ws);
         for (int r = 0; r < m; ++r) {
-            const double c0 = di[r] / ws.tM_exp[static_cast<std::size_t>(r)];
+            const double den = ws.tM_exp[static_cast<std::size_t>(r)];
+            if (!std::isfinite(den) || den <= 0.0) return 0;
+            const double c0 = di[r] / den;
             ws.cla0[static_cast<std::size_t>(r)] = c0;
             ws.as_vec[static_cast<std::size_t>(r)] = (c0 * c0) / di[r];
         }
@@ -2456,7 +2475,7 @@ int gamma_pg_core(
                     pcg_ok = ws.solver.solve_schur_pcg(p, Q, ws.H0_bb.data(), ws.H0_bz.data(), nullptr, nullptr, hzz_mv, hzz_prec, nullptr, nullptr, ws.S_inv.data(), nullptr, cfg, nth);
                 }
                 if (pcg_ok) {
-                    for (int j = 0; j < p; ++j) se_beta_h[j] = std::sqrt(ws.S_inv[static_cast<std::size_t>(j) + static_cast<std::size_t>(j) * static_cast<std::size_t>(p)]);
+                    for (int j = 0; j < p; ++j) se_beta_h[j] = std::sqrt(std::max(0.0, ws.S_inv[static_cast<std::size_t>(j) + static_cast<std::size_t>(j) * static_cast<std::size_t>(p)]));
                     return 1;
                 }
             } else {
@@ -2472,7 +2491,7 @@ int gamma_pg_core(
                                nullptr, nullptr, nullptr, nullptr)) {
             return 0;
         }
-        for (int j = 0; j < p; ++j) se_beta_h[j] = std::sqrt(ws.S_inv[static_cast<std::size_t>(j) + static_cast<std::size_t>(j) * static_cast<std::size_t>(p)]);
+        for (int j = 0; j < p; ++j) se_beta_h[j] = std::sqrt(std::max(0.0, ws.S_inv[static_cast<std::size_t>(j) + static_cast<std::size_t>(j) * static_cast<std::size_t>(p)]));
 
         if (!varfixed) {
             // Compute dv_all from H_{zz}^{-1} (or W^{-1} when use_scaled && nrand==1) BEFORE rank-p update
@@ -2687,6 +2706,7 @@ int gamma_se_core(
             const double ia = 1.0 / a1;
             for (int r = qcum[i]; r < qcum[i + 1]; ++r) {
                 const double uh = std::exp(v_h1[r]);
+                if (!std::isfinite(uh) || uh <= 0.0) return 0;
                 ws.u_h1[static_cast<std::size_t>(r)] = uh;
                 ws.iA_diag[static_cast<std::size_t>(r)] = ia;
                 ws.U_diag[static_cast<std::size_t>(r)] = ia * uh;
@@ -2952,78 +2972,78 @@ extern "C" SEXP fhl_fit_cox_gamma(
     return fhl::fhl_guard_call([&]() -> SEXP {
         if (!Rf_isMatrix(s_x) ||
             (TYPEOF(s_x) != REALSXP && TYPEOF(s_x) != INTSXP && TYPEOF(s_x) != LGLSXP)) {
-            Rf_error("s_x must be a numeric matrix in fhl_fit_cox_gamma");
+            fhl::throw_error("s_x must be a numeric matrix in fhl_fit_cox_gamma");
         }
         const int n = Rf_nrows(s_x);
         const int p = Rf_ncols(s_x);
         if (n <= 0 || p < 0) {
-            Rf_error("Invalid X dimensions (%d x %d) in fhl_fit_cox_gamma", n, p);
+            fhl::throw_error("Invalid X dimensions (%d x %d) in fhl_fit_cox_gamma", n, p);
         }
         if (Rf_isNull(s_z_list)) {
-            Rf_error("s_z_list must not be NULL in fhl_fit_cox_gamma");
+            fhl::throw_error("s_z_list must not be NULL in fhl_fit_cox_gamma");
         }
         const int is_z_list = (TYPEOF(s_z_list) == VECSXP && !Rf_isS4(s_z_list));
         const int nrand = is_z_list ? Rf_length(s_z_list) : 1;
         if (nrand <= 0) {
-            Rf_error("s_z_list must contain at least one random-effect block in fhl_fit_cox_gamma");
+            fhl::throw_error("s_z_list must contain at least one random-effect block in fhl_fit_cox_gamma");
         }
 
-        if (Rf_length(s_mord) != 1) Rf_error("s_mord must be scalar in fhl_fit_cox_gamma");
+        if (Rf_length(s_mord) != 1) fhl::throw_error("s_mord must be scalar in fhl_fit_cox_gamma");
         const int mord = Rf_asInteger(s_mord);
         if (mord == NA_INTEGER || (mord != 0 && mord != 1)) {
-            Rf_error("s_mord must be 0 or 1 in fhl_fit_cox_gamma");
+            fhl::throw_error("s_mord must be 0 or 1 in fhl_fit_cox_gamma");
         }
-        if (Rf_length(s_dord) != 1) Rf_error("s_dord must be scalar in fhl_fit_cox_gamma");
+        if (Rf_length(s_dord) != 1) fhl::throw_error("s_dord must be scalar in fhl_fit_cox_gamma");
         const int dord = Rf_asInteger(s_dord);
         if (dord == NA_INTEGER || (dord != 0 && dord != 1 && dord != 2)) {
-            Rf_error("s_dord must be 0, 1, or 2 in fhl_fit_cox_gamma");
+            fhl::throw_error("s_dord must be 0, 1, or 2 in fhl_fit_cox_gamma");
         }
-        if (Rf_length(s_varfixed) != 1) Rf_error("s_varfixed must be scalar in fhl_fit_cox_gamma");
+        if (Rf_length(s_varfixed) != 1) fhl::throw_error("s_varfixed must be scalar in fhl_fit_cox_gamma");
         const int varfixed = Rf_asLogical(s_varfixed);
         if (varfixed == NA_LOGICAL) {
-            Rf_error("s_varfixed must be non-NA logical in fhl_fit_cox_gamma");
+            fhl::throw_error("s_varfixed must be non-NA logical in fhl_fit_cox_gamma");
         }
-        if (Rf_length(s_varnonneg) != 1) Rf_error("s_varnonneg must be scalar in fhl_fit_cox_gamma");
+        if (Rf_length(s_varnonneg) != 1) fhl::throw_error("s_varnonneg must be scalar in fhl_fit_cox_gamma");
         const int varnonneg = Rf_asLogical(s_varnonneg);
         if (varnonneg == NA_LOGICAL) {
-            Rf_error("s_varnonneg must be non-NA logical in fhl_fit_cox_gamma");
+            fhl::throw_error("s_varnonneg must be non-NA logical in fhl_fit_cox_gamma");
         }
-        if (Rf_length(s_max_iter) != 1) Rf_error("s_max_iter must be scalar in fhl_fit_cox_gamma");
+        if (Rf_length(s_max_iter) != 1) fhl::throw_error("s_max_iter must be scalar in fhl_fit_cox_gamma");
         const int max_iter = Rf_asInteger(s_max_iter);
         if (max_iter == NA_INTEGER || max_iter < 1) {
-            Rf_error("s_max_iter must be >= 1 in fhl_fit_cox_gamma");
+            fhl::throw_error("s_max_iter must be >= 1 in fhl_fit_cox_gamma");
         }
-        if (Rf_length(s_convergence) != 1) Rf_error("s_convergence must be scalar in fhl_fit_cox_gamma");
+        if (Rf_length(s_convergence) != 1) fhl::throw_error("s_convergence must be scalar in fhl_fit_cox_gamma");
         const double convergence = Rf_asReal(s_convergence);
         if (!R_FINITE(convergence) || convergence <= 0.0) {
-            Rf_error("s_convergence must be positive finite in fhl_fit_cox_gamma");
+            fhl::throw_error("s_convergence must be positive finite in fhl_fit_cox_gamma");
         }
-        if (Rf_length(s_exact_deriv) != 1) Rf_error("s_exact_deriv must be scalar in fhl_fit_cox_gamma");
+        if (Rf_length(s_exact_deriv) != 1) fhl::throw_error("s_exact_deriv must be scalar in fhl_fit_cox_gamma");
         const int exact_deriv_raw = Rf_asInteger(s_exact_deriv);
         if (exact_deriv_raw == NA_INTEGER) {
-            Rf_error("s_exact_deriv must be a non-NA logical or integer scalar in fhl_fit_cox_gamma");
+            fhl::throw_error("s_exact_deriv must be a non-NA logical or integer scalar in fhl_fit_cox_gamma");
         }
         const int exact_deriv = (exact_deriv_raw != 0) ? 1 : 0;
 
         GammaWorkspace ws;
         fhl::unpack_risk(s_Mi, ws.risk);
         if (ws.risk.n != n) {
-            Rf_error("Risk-set row count (%d) does not match n (%d) in fhl_fit_cox_gamma", ws.risk.n, n);
+            fhl::throw_error("Risk-set row count (%d) does not match n (%d) in fhl_fit_cox_gamma", ws.risk.n, n);
         }
         if (Rf_length(s_idx2) != 1 || Rf_asInteger(s_idx2) == NA_INTEGER || Rf_asInteger(s_idx2) != ws.risk.m) {
-            Rf_error("s_idx2 must equal risk.m (%d) in fhl_fit_cox_gamma", ws.risk.m);
+            fhl::throw_error("s_idx2 must equal risk.m (%d) in fhl_fit_cox_gamma", ws.risk.m);
         }
         if ((TYPEOF(s_del) != REALSXP && TYPEOF(s_del) != INTSXP && TYPEOF(s_del) != LGLSXP) || Rf_length(s_del) != n) {
-            Rf_error("s_del length mismatch in fhl_fit_cox_gamma (expected %d)", n);
+            fhl::throw_error("s_del length mismatch in fhl_fit_cox_gamma (expected %d)", n);
         }
         if ((TYPEOF(s_di) != REALSXP && TYPEOF(s_di) != INTSXP && TYPEOF(s_di) != LGLSXP) || Rf_length(s_di) != ws.risk.m) {
-            Rf_error("s_di length mismatch in fhl_fit_cox_gamma (expected %d)", ws.risk.m);
+            fhl::throw_error("s_di length mismatch in fhl_fit_cox_gamma (expected %d)", ws.risk.m);
         }
 
         ws.xz.init_from_sexp(s_x, s_z_list, n);
         for (int i = 0; i < nrand; ++i) {
             if (ws.xz.q_blocks[static_cast<std::size_t>(i)] <= 0) {
-                Rf_error("Random-effect dimension must be positive in fhl_fit_cox_gamma");
+                fhl::throw_error("Random-effect dimension must be positive in fhl_fit_cox_gamma");
             }
         }
         const int Q = ws.xz.Q;
@@ -3033,15 +3053,15 @@ extern "C" SEXP fhl_fit_cox_gamma(
 
         if ((TYPEOF(s_beta_init) != REALSXP && TYPEOF(s_beta_init) != INTSXP && TYPEOF(s_beta_init) != LGLSXP) ||
             Rf_length(s_beta_init) != p) {
-            Rf_error("s_beta_init length mismatch in fhl_fit_cox_gamma (expected %d)", p);
+            fhl::throw_error("s_beta_init length mismatch in fhl_fit_cox_gamma (expected %d)", p);
         }
         if ((TYPEOF(s_v_init) != REALSXP && TYPEOF(s_v_init) != INTSXP && TYPEOF(s_v_init) != LGLSXP) ||
             Rf_length(s_v_init) != Q) {
-            Rf_error("s_v_init length mismatch in fhl_fit_cox_gamma (expected %d)", Q);
+            fhl::throw_error("s_v_init length mismatch in fhl_fit_cox_gamma (expected %d)", Q);
         }
         if ((TYPEOF(s_alpha_init) != REALSXP && TYPEOF(s_alpha_init) != INTSXP && TYPEOF(s_alpha_init) != LGLSXP) ||
             Rf_length(s_alpha_init) != nrand) {
-            Rf_error("s_alpha_init length mismatch in fhl_fit_cox_gamma (expected %d)", nrand);
+            fhl::throw_error("s_alpha_init length mismatch in fhl_fit_cox_gamma (expected %d)", nrand);
         }
 
         const double *x_ptr = ws.xz.X_ext;
@@ -3052,20 +3072,20 @@ extern "C" SEXP fhl_fit_cox_gamma(
         const double *alpha_in_ptr = gamma_real_ptr(s_alpha_init, ws.alpha_init_buf);
 
         for (int i = 0; i < n; ++i) {
-            if (!R_FINITE(del_ptr[i])) Rf_error("s_del contains non-finite values in fhl_fit_cox_gamma");
+            if (!R_FINITE(del_ptr[i])) fhl::throw_error("s_del contains non-finite values in fhl_fit_cox_gamma");
         }
         for (int r = 0; r < ws.risk.m; ++r) {
-            if (!R_FINITE(di_ptr[r])) Rf_error("s_di contains non-finite values in fhl_fit_cox_gamma");
+            if (!R_FINITE(di_ptr[r]) || di_ptr[r] <= 0.0) fhl::throw_error("s_di must be positive finite in fhl_fit_cox_gamma");
         }
         for (int j = 0; j < p; ++j) {
-            if (!R_FINITE(beta_in_ptr[j])) Rf_error("s_beta_init contains non-finite values in fhl_fit_cox_gamma");
+            if (!R_FINITE(beta_in_ptr[j])) fhl::throw_error("s_beta_init contains non-finite values in fhl_fit_cox_gamma");
         }
         for (int r = 0; r < Q; ++r) {
-            if (!R_FINITE(v_in_ptr[r])) Rf_error("s_v_init contains non-finite values in fhl_fit_cox_gamma");
+            if (!R_FINITE(v_in_ptr[r])) fhl::throw_error("s_v_init contains non-finite values in fhl_fit_cox_gamma");
         }
         for (int i = 0; i < nrand; ++i) {
             if (!R_FINITE(alpha_in_ptr[i]) || alpha_in_ptr[i] < 0.0) {
-                Rf_error("s_alpha_init must be finite and non-negative in fhl_fit_cox_gamma");
+                fhl::throw_error("s_alpha_init must be finite and non-negative in fhl_fit_cox_gamma");
             }
         }
 
@@ -3075,19 +3095,19 @@ extern "C" SEXP fhl_fit_cox_gamma(
 
         ws.init_sizes(n, p, Q, ws.risk.m, nrand, is_tier_l, mord, dord, varfixed != 0, exact_deriv != 0);
 
-        SEXP s_beta_h0 = PROTECT(Rf_allocMatrix(REALSXP, p, 1));
-        SEXP s_v_h0 = PROTECT(Rf_allocMatrix(REALSXP, Q, 1));
-        SEXP s_alpha_h0_out = PROTECT(Rf_allocVector(REALSXP, nrand));
-        SEXP s_beta_h = PROTECT(Rf_allocMatrix(REALSXP, p, 1));
-        SEXP s_v_h = PROTECT(Rf_allocMatrix(REALSXP, Q, 1));
-        SEXP s_alpha_h = PROTECT(Rf_allocVector(REALSXP, nrand));
-        SEXP s_dft = PROTECT(Rf_allocMatrix(REALSXP, k_tot, 1));
-        SEXP s_Hinv = compact_ret ? R_NilValue : PROTECT(Rf_allocMatrix(REALSXP, k_tot, k_tot));
-        SEXP s_clam0 = PROTECT(Rf_allocMatrix(REALSXP, n, 1));
-        SEXP s_se_beta_h = PROTECT(Rf_allocMatrix(REALSXP, p, 1));
-        SEXP s_u_h = PROTECT(Rf_allocMatrix(REALSXP, Q, 1));
-        SEXP s_Hinv_u = compact_ret ? R_NilValue : PROTECT(Rf_allocMatrix(REALSXP, k_tot, k_tot));
-        const int n_prot_base = compact_ret ? 10 : 12;
+        fhl::ProtectGuard pg;
+        SEXP s_beta_h0 = pg.protect(Rf_allocMatrix(REALSXP, p, 1));
+        SEXP s_v_h0 = pg.protect(Rf_allocMatrix(REALSXP, Q, 1));
+        SEXP s_alpha_h0_out = pg.protect(Rf_allocVector(REALSXP, nrand));
+        SEXP s_beta_h = pg.protect(Rf_allocMatrix(REALSXP, p, 1));
+        SEXP s_v_h = pg.protect(Rf_allocMatrix(REALSXP, Q, 1));
+        SEXP s_alpha_h = pg.protect(Rf_allocVector(REALSXP, nrand));
+        SEXP s_dft = pg.protect(Rf_allocMatrix(REALSXP, k_tot, 1));
+        SEXP s_Hinv = compact_ret ? R_NilValue : pg.protect(Rf_allocMatrix(REALSXP, k_tot, k_tot));
+        SEXP s_clam0 = pg.protect(Rf_allocMatrix(REALSXP, n, 1));
+        SEXP s_se_beta_h = pg.protect(Rf_allocMatrix(REALSXP, p, 1));
+        SEXP s_u_h = pg.protect(Rf_allocMatrix(REALSXP, Q, 1));
+        SEXP s_Hinv_u = compact_ret ? R_NilValue : pg.protect(Rf_allocMatrix(REALSXP, k_tot, k_tot));
 
         if (p > 0) std::copy_n(beta_in_ptr, p, ws.beta_curr.data());
         if (Q > 0) std::copy_n(v_in_ptr, Q, ws.v_curr.data());
@@ -3117,16 +3137,13 @@ extern "C" SEXP fhl_fit_cox_gamma(
                 ws.k2_curr.data(), ws.k22_curr.data(), ws.cap_curr.data(), &hess_pd_curr
             );
             if (ok == -2) {
-                UNPROTECT(n_prot_base);
-                Rf_error("Gamma dord = 2 Stirling correction requires 1 + alpha * (Z^T delta) > 0 (got base_r <= 0; non-binary Z is unsupported)");
+                fhl::throw_error("Gamma dord = 2 Stirling correction requires 1 + alpha * (Z^T delta) > 0 (got base_r <= 0; non-binary Z is unsupported)");
             }
             if (ok < 0) {
-                UNPROTECT(n_prot_base);
-                Rf_error("Out of memory in fhl_fit_cox_gamma at iteration %d", ii);
+                fhl::throw_error("Out of memory in fhl_fit_cox_gamma at iteration %d", ii);
             }
             if (!ok) {
-                UNPROTECT(n_prot_base);
-                Rf_error("Singular matrix in fhl_fit_cox_gamma at iteration %d", ii);
+                fhl::throw_error("Singular matrix in fhl_fit_cox_gamma at iteration %d", ii);
             }
 
             double step_bv = 0.0;
@@ -3184,13 +3201,11 @@ extern "C" SEXP fhl_fit_cox_gamma(
             }
             int Q_act_f = Q;
             if (!gamma_1buf_phase1(ws, p, Q, use_sc, ws.d_diag1.data(), ws.U_diag.data(), ws.H0_bb.data(), ws.H0_bz.data(), nullptr, nullptr, &Q_act_f, nullptr, nullptr, nullptr, nullptr)) {
-                UNPROTECT(n_prot_base);
-                Rf_error("Singular matrix in fhl_fit_cox_gamma full_matrix Hinv");
+                fhl::throw_error("Singular matrix in fhl_fit_cox_gamma full_matrix Hinv");
             }
             gamma_scatter_winv(ws, Q, Q_act_f, use_sc);
             if (!gamma_1buf_phase2_to_hzz(ws, p, Q)) {
-                UNPROTECT(n_prot_base);
-                Rf_error("Singular matrix in fhl_fit_cox_gamma full_matrix Hinv");
+                fhl::throw_error("Singular matrix in fhl_fit_cox_gamma full_matrix Hinv");
             }
             Eigen::Map<Eigen::MatrixXd> Hinv_map(REAL(s_Hinv), k_tot, k_tot);
             if (p > 0) {
@@ -3214,16 +3229,14 @@ extern "C" SEXP fhl_fit_cox_gamma(
                 REAL(s_v_h), ws.alpha_fin.data(), is_tier_l, REAL(s_Hinv_u)
             );
             if (ok_fin < 0) {
-                UNPROTECT(n_prot_base);
-                Rf_error("Out of memory in fhl_fit_cox_gamma finalize_u");
+                fhl::throw_error("Out of memory in fhl_fit_cox_gamma finalize_u");
             }
             if (!ok_fin) {
-                UNPROTECT(n_prot_base);
-                Rf_error("Singular matrix in fhl_fit_cox_gamma finalize_u");
+                fhl::throw_error("Singular matrix in fhl_fit_cox_gamma finalize_u");
             }
         }
 
-        SEXP res2 = PROTECT(Rf_allocVector(VECSXP, 24));
+        SEXP res2 = pg.protect(Rf_allocVector(VECSXP, 24));
         SET_VECTOR_ELT(res2, 0, s_x);
         SET_VECTOR_ELT(res2, 1, s_z_list);
         SET_VECTOR_ELT(res2, 2, s_y);
@@ -3258,28 +3271,23 @@ extern "C" SEXP fhl_fit_cox_gamma(
             ws.se_lam_num.data(), scalars
         );
         if (ok_se == -2) {
-            UNPROTECT(n_prot_base + 1);
-            Rf_error("Gamma dord = 2 Stirling correction requires 1 + alpha * (Z^T delta) > 0 (got base_r <= 0; non-binary Z is unsupported)");
+            fhl::throw_error("Gamma dord = 2 Stirling correction requires 1 + alpha * (Z^T delta) > 0 (got base_r <= 0; non-binary Z is unsupported)");
         }
         if (ok_se < 0) {
-            UNPROTECT(n_prot_base + 1);
-            Rf_error("Out of memory in fhl_fit_cox_gamma post-fit SE");
+            fhl::throw_error("Out of memory in fhl_fit_cox_gamma post-fit SE");
         }
         if (!ok_se) {
-            UNPROTECT(n_prot_base + 1);
-            Rf_error("Singular matrix in fhl_fit_cox_gamma post-fit SE");
+            fhl::throw_error("Singular matrix in fhl_fit_cox_gamma post-fit SE");
         }
 
-        SEXP s_se_lam;
+        SEXP s_se_lam = pg.protect(Rf_allocMatrix(REALSXP, nrand, 1));
         if (varfixed) {
-            s_se_lam = PROTECT(Rf_allocMatrix(STRSXP, nrand, 1));
-            for (int i = 0; i < nrand; ++i) SET_STRING_ELT(s_se_lam, i, Rf_mkChar("NULL"));
+            for (int i = 0; i < nrand; ++i) REAL(s_se_lam)[i] = NA_REAL;
         } else {
-            s_se_lam = PROTECT(Rf_allocMatrix(REALSXP, nrand, 1));
             std::copy_n(ws.se_lam_num.data(), nrand, REAL(s_se_lam));
         }
 
-        SEXP res3 = PROTECT(Rf_allocVector(VECSXP, 7));
+        SEXP res3 = pg.protect(Rf_allocVector(VECSXP, 7));
         SET_VECTOR_ELT(res3, 0, s_se_lam);
         for (int j = 0; j < 5; ++j) {
             SEXP s_val = PROTECT(Rf_allocMatrix(REALSXP, 1, 1));
@@ -3289,13 +3297,13 @@ extern "C" SEXP fhl_fit_cox_gamma(
         }
         SET_VECTOR_ELT(res3, 6, Rf_ScalarReal(scalars[5]));
 
-        SEXP out = PROTECT(Rf_allocVector(VECSXP, 4));
+        SEXP out = pg.protect(Rf_allocVector(VECSXP, 4));
         SET_VECTOR_ELT(out, 0, res2);
         SET_VECTOR_ELT(out, 1, res3);
         SET_VECTOR_ELT(out, 2, Rf_ScalarInteger(print_i));
         SET_VECTOR_ELT(out, 3, Rf_ScalarReal(print_err));
 
-        UNPROTECT(n_prot_base + 4);
+        pg.release();
         return out;
     });
 }

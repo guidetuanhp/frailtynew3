@@ -1316,7 +1316,7 @@ void report_grid_failures(int n_grid, const std::vector<std::string> &fail_msgs)
         joined += fail_msgs[sz(i)];
     }
     if (n_fail == n_grid) {
-        Rf_error("frailty.vs failed at all %d tuning points: %s", n_grid, joined.c_str());
+        fhl::throw_error("frailty.vs failed at all %d tuning points: %s", n_grid, joined.c_str());
     }
     Rf_warning("frailty.vs failed at %d/%d tuning point(s) (BIC = Inf): %s", n_fail, n_grid, joined.c_str());
 }
@@ -1534,12 +1534,12 @@ SEXP run_vs_grid(
 ) {
     const char *fn_name = Is2RE ? "fhl_fit_vs_2re" : "fhl_fit_vs_1re";
     if (!Rf_isMatrix(X_s) || TYPEOF(X_s) != REALSXP) {
-        Rf_error("X must be a numeric matrix in %s", fn_name);
+        fhl::throw_error("X must be a numeric matrix in %s", fn_name);
     }
     if (TYPEOF(B_s) != REALSXP || TYPEOF(alpha_s) != REALSXP ||
         TYPEOF(tunset1_s) != REALSXP || TYPEOF(di_s) != REALSXP || TYPEOF(del_s) != REALSXP ||
         TYPEOF(Z_list_s) != VECSXP || TYPEOF(v_list_s) != VECSXP) {
-        Rf_error("Invalid SEXP argument types in %s", fn_name);
+        fhl::throw_error("Invalid SEXP argument types in %s", fn_name);
     }
     const int n = Rf_nrows(X_s);
     const int p = Rf_ncols(X_s);
@@ -1548,15 +1548,15 @@ SEXP run_vs_grid(
     bool varfixed = false;
     if constexpr (Is2RE) {
         if (Rf_length(pen_type_s) != 1) {
-            Rf_error("pen_type must be scalar in fhl_fit_vs_2re");
+            fhl::throw_error("pen_type must be scalar in fhl_fit_vs_2re");
         }
     } else {
         if (Rf_length(pen_type_s) != 1 || Rf_length(varfixed_s) != 1) {
-            Rf_error("pen_type and varfixed must be scalars in fhl_fit_vs_1re");
+            fhl::throw_error("pen_type and varfixed must be scalars in fhl_fit_vs_1re");
         }
         const int vf = Rf_asLogical(varfixed_s);
         if (vf == NA_LOGICAL) {
-            Rf_error("varfixed must be non-NA logical in fhl_fit_vs_1re");
+            fhl::throw_error("varfixed must be non-NA logical in fhl_fit_vs_1re");
         }
         varfixed = (vf != 0);
     }
@@ -1565,43 +1565,43 @@ SEXP run_vs_grid(
 
     if constexpr (Is2RE) {
         if (nrand != 2 || n_alpha != 3) {
-            Rf_error("fhl_fit_vs_2re requires nrand == 2 and n_alpha == 3");
+            fhl::throw_error("fhl_fit_vs_2re requires nrand == 2 and n_alpha == 3");
         }
         if (n <= 0 || p <= 0 || LENGTH(B_s) != p || LENGTH(v_list_s) != nrand || n_grid < 1) {
-            Rf_error("non-conformable arguments in fhl_fit_vs_2re");
+            fhl::throw_error("non-conformable arguments in fhl_fit_vs_2re");
         }
     } else {
         if (n <= 0 || p <= 0 || nrand < 1 || LENGTH(B_s) != p ||
             LENGTH(v_list_s) != nrand || n_alpha != nrand || n_grid < 1) {
-            Rf_error("non-conformable arguments in fhl_fit_vs_1re");
+            fhl::throw_error("non-conformable arguments in fhl_fit_vs_1re");
         }
     }
     if (pen_type == NA_INTEGER || pen_type < 0 || pen_type > 2) {
-        Rf_error("Invalid pen_type in %s", fn_name);
+        fhl::throw_error("Invalid pen_type in %s", fn_name);
     }
     if (pen_type == 2 && (TYPEOF(tunset2_s) != REALSXP || LENGTH(tunset2_s) != n_grid)) {
-        Rf_error("non-conformable tunset2 in %s", fn_name);
+        fhl::throw_error("non-conformable tunset2 in %s", fn_name);
     }
 
     fhl::RiskSetView risk{};
     fhl::unpack_risk(Mi_s, risk);
     if (risk.n != n) {
-        Rf_error("Risk-set row count (%d) does not match n (%d) in %s", risk.n, n, fn_name);
+        fhl::throw_error("Risk-set row count (%d) does not match n (%d) in %s", risk.n, n, fn_name);
     }
     if (LENGTH(del_s) != n || LENGTH(di_s) != risk.m) {
-        Rf_error("non-conformable del/di lengths in %s", fn_name);
+        fhl::throw_error("non-conformable del/di lengths in %s", fn_name);
     }
 
     fhl::XZDesign xz;
     xz.init_from_sexp(X_s, Z_list_s, n);
     for (int i = 0; i < nrand; ++i) {
         if (xz.q_blocks[sz(i)] <= 0) {
-            Rf_error("Random-effect dimension must be positive in %s", fn_name);
+            fhl::throw_error("Random-effect dimension must be positive in %s", fn_name);
         }
     }
     if constexpr (Is2RE) {
         if (xz.q_blocks[1] != xz.q_blocks[0]) {
-            Rf_error("fhl_fit_vs_2re requires equal random-effect dimensions qs[0] == qs[1]");
+            fhl::throw_error("fhl_fit_vs_2re requires equal random-effect dimensions qs[0] == qs[1]");
         }
     }
     const int q = xz.Q;
@@ -1613,11 +1613,11 @@ SEXP run_vs_grid(
         const int qi = xz.q_blocks[sz(i)];
         SEXP v_i = VECTOR_ELT(v_list_s, i);
         if (TYPEOF(v_i) != REALSXP || LENGTH(v_i) != qi) {
-            Rf_error("non-conformable arguments in %s (v)", fn_name);
+            fhl::throw_error("non-conformable arguments in %s (v)", fn_name);
         }
         std::copy_n(REAL(v_i), qi, v_init.data() + q_off);
         for (int j = 0; j < qi; ++j) {
-            if (!std::isfinite(v_init[sz(q_off + j)])) Rf_error("Non-finite v in %s", fn_name);
+            if (!std::isfinite(v_init[sz(q_off + j)])) fhl::throw_error("Non-finite v in %s", fn_name);
             rand_idx[sz(q_off + j)] = i;
         }
         q_off += qi;
@@ -1627,36 +1627,38 @@ SEXP run_vs_grid(
     const double *del = REAL(del_s);
     const double *tunset1 = REAL(tunset1_s);
     const double *tunset2 = (pen_type == 2) ? REAL(tunset2_s) : nullptr;
-    if (!all_finite(del, sz(n))) Rf_error("Non-finite del in %s", fn_name);
-    if (!all_finite(di, sz(risk.m))) Rf_error("Non-finite di in %s", fn_name);
+    if (!all_finite(del, sz(n))) fhl::throw_error("Non-finite del in %s", fn_name);
+    for (int k = 0; k < risk.m; ++k) {
+        if (!std::isfinite(di[k]) || di[k] <= 0.0) fhl::throw_error("Non-finite or non-positive di in %s", fn_name);
+    }
     for (int g = 0; g < n_grid; ++g) {
         if (!std::isfinite(tunset1[g]) || tunset1[g] < 0.0) {
-            Rf_error("tunset1 must be finite and non-negative in %s", fn_name);
+            fhl::throw_error("tunset1 must be finite and non-negative in %s", fn_name);
         }
         if (tunset2 && (!std::isfinite(tunset2[g]) || tunset2[g] <= 0.0)) {
-            Rf_error("tunset2 must be finite and positive in %s", fn_name);
+            fhl::throw_error("tunset2 must be finite and positive in %s", fn_name);
         }
     }
 
     std::vector<double> B_init(sz(p));
     std::copy_n(REAL(B_s), p, B_init.data());
-    if (!all_finite(B_init.data(), sz(p))) Rf_error("Non-finite B in %s", fn_name);
+    if (!all_finite(B_init.data(), sz(p))) fhl::throw_error("Non-finite B in %s", fn_name);
 
     std::vector<double> alpha_init(sz(n_alpha));
     std::copy_n(REAL(alpha_s), n_alpha, alpha_init.data());
     if constexpr (Is2RE) {
-        if (!all_finite(alpha_init.data(), sz(n_alpha))) Rf_error("Non-finite alpha in fhl_fit_vs_2re");
+        if (!all_finite(alpha_init.data(), sz(n_alpha))) fhl::throw_error("Non-finite alpha in fhl_fit_vs_2re");
         if (alpha_init[0] <= 0.0 || alpha_init[1] <= 0.0) {
-            Rf_error("alpha covariance must be strictly positive definite in fhl_fit_vs_2re");
+            fhl::throw_error("alpha covariance must be strictly positive definite in fhl_fit_vs_2re");
         }
         const double rho_abs = (std::abs(alpha_init[2]) / std::sqrt(alpha_init[0])) / std::sqrt(alpha_init[1]);
         if (!std::isfinite(rho_abs) || rho_abs >= 1.0) {
-            Rf_error("alpha covariance must be strictly positive definite in fhl_fit_vs_2re");
+            fhl::throw_error("alpha covariance must be strictly positive definite in fhl_fit_vs_2re");
         }
     } else {
         for (int i = 0; i < nrand; ++i) {
             if (!std::isfinite(alpha_init[sz(i)]) || alpha_init[sz(i)] <= 0.0) {
-                Rf_error("alpha must be finite and positive in fhl_fit_vs_1re");
+                fhl::throw_error("alpha must be finite and positive in fhl_fit_vs_1re");
             }
         }
     }
@@ -1703,7 +1705,7 @@ SEXP run_vs_grid(
     }
 
     std::vector<std::string> fail_msgs;
-    int first_ok_g = -1, last_ok_g = -1;
+    int first_ok_g = -1;
     bool has_best = false;
     int best_tier = -1, best_g = 0, best_rep = 1, best_conv = 0;
     double best_bic = 0.0, best_bic_r = 0.0;
@@ -1711,13 +1713,12 @@ SEXP run_vs_grid(
     for (int g = 0; g < n_grid; ++g) {
         const VsGridResult &res = results[sz(g)];
         if (!res.pt_ok) {
-            if (n_grid == 1) Rf_error("%s", res.err_buf);
+            if (n_grid == 1) fhl::throw_error("%s", res.err_buf);
             fail_msgs.push_back(format_point_failure(
                 pen_type, tunset1[g], tunset2 ? tunset2[g] : 0.0, res.err_buf));
             continue;
         }
         if (first_ok_g < 0) first_ok_g = g;
-        last_ok_g = g;
 
         const int tier_g = res.valid ? ((res.conv == 1) ? 2 : 1) : 0;
         const double bic_r = Rf_fround(res.bic, 5.0);
@@ -1738,7 +1739,7 @@ SEXP run_vs_grid(
     int val_idx = best_g;
     if (!has_best) {
         best_g = (first_ok_g >= 0) ? first_ok_g : 0;
-        val_idx = (last_ok_g >= 0) ? last_ok_g : 0;
+        val_idx = best_g;
         best_bic = NA_REAL;
         best_rep = results[sz(val_idx)].rep;
         best_conv = results[sz(val_idx)].conv;

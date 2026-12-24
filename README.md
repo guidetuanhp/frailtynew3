@@ -1,6 +1,6 @@
 # frailtynew3
 Hierarchical-likelihood (`h`-likelihood) estimation for survival frailty models
-with a unified C/OpenMP numerical backend:
+with a unified C++17/OpenMP numerical backend:
 
 - **Cox Frailty Models (`frailtyHL`)**:
   - Gamma frailty (single & multiple random effects, right-censored, left-truncated & stratified): `fhl_fit_cox_gamma`
@@ -9,7 +9,7 @@ with a unified C/OpenMP numerical backend:
 - **Competing Risks (`CmpRsk`, `hlike.frailty`)**: `fhl_fit_competing_risks`
 - **Multilevel AFT Mixed Models (`mlmfit`, `HL(0,1)` & `HL(1,1)`)**: `fhl_fit_aft_1re`, `fhl_fit_aft_2re`
 - **Joint Longitudinal-Survival & Bivariate Frailty Models (`jointmodeling`, `jmfit`)**: `fhl_fit_jm_cox1`, `fhl_fit_jm_cox2`, `fhl_fit_jm_frailty`
-- **Penalized Variable Selection (`frailty.vs` — LASSO, SCAD, HL)**: `fhl_fit_vs_1re`, `fhl_fit_vs_2re`
+- **Penalized Variable Selection (`frailty.vs` -- LASSO, SCAD, HL)**: `fhl_fit_vs_1re`, `fhl_fit_vs_2re`
 
 See [`inst/architecture.md`](inst/architecture.md) for mathematical formulations,
 linear-algebra invariants, and native module organization.
@@ -54,7 +54,9 @@ summary(fit)
 Stratified baseline hazards $\lambda_{0j}(t)$ follow the standard `survival::coxph`
 `strata()` formula syntax across `"Normal"`, `"Gamma"`, and `"AR1"` frailty models.
 For recurrent-event data (such as `kidney`, with 1st and 2nd infections per patient `id`),
-create an explicit event-order factor first:
+create an explicit event-order factor first. Default `Maxiter` and `convergence`
+tolerances can be tightened (e.g., `Maxiter = 500, convergence = 1e-8`) if stricter
+precision is needed:
 
 ```r
 library(frailtynew3)
@@ -63,36 +65,45 @@ data(kidney, package = "frailtynew3")
 dat <- kidney
 dat$event <- factor(ave(seq_len(nrow(dat)), dat$id, FUN = seq_along))
 
-# 1. Stratified baseline hazards with COMMON beta (Log-Normal HL(0,1))
-fit_common <- frailtyHL(
+# 1. Standard (unstratified) log-normal shared frailty, HL(0,1)
+fit_ln <- frailtyHL(
+  Surv(time, status) ~ age + sex + (1 | id),
+  data = dat, RandDist = "Normal", mord = 0, dord = 1
+)
+summary(fit_ln)
+
+# 2. Stratified log-normal frailty (stratum-specific baseline hazards, common beta)
+fit_common_01 <- frailtyHL(
   Surv(time, status) ~ age + sex + strata(event) + (1 | id),
   data = dat, RandDist = "Normal", mord = 0, dord = 1
 )
-print(fit_common)
+summary(fit_common_01)
+head(fit_common_01$baseline)
 
-# 2. Stratified baseline hazards with SPECIFIC beta_j (direct slopes; event must be a factor)
-fit_spec_norm <- frailtyHL(
+fit_common_11 <- frailtyHL(
+  Surv(time, status) ~ age + sex + strata(event) + (1 | id),
+  data = dat, RandDist = "Normal", mord = 1, dord = 1
+)
+summary(fit_common_11)
+
+# 3. Stratified log-normal frailty (stratum-specific baseline hazards and beta_j)
+# Note: `event` must be a factor (or use `(age + sex):strata(event)`).
+fit_specific_01 <- frailtyHL(
   Surv(time, status) ~ age:event + sex:event + strata(event) + (1 | id),
   data = dat, RandDist = "Normal", mord = 0, dord = 1
 )
-print(fit_spec_norm)
+s_spec <- summary(fit_specific_01)
+s_spec
+s_spec$conf.int
+head(s_spec$frailty)
+head(fit_specific_01$baseline)
 
-# 3. Gamma frailty HL(1,2) with stratum-specific beta_j (immune to numeric event)
-fit_spec_gam <- frailtyHL(
-  Surv(time, status) ~ (age + sex):strata(event) + (1 | id),
-  data = dat, RandDist = "Gamma", mord = 1, dord = 2
+# 4. Stratified Gamma frailty (stratum-specific baseline hazards and beta_j)
+fit_specific_gamma <- frailtyHL(
+  Surv(time, status) ~ age:event + sex:event + strata(event) + (1 | id),
+  data = dat, RandDist = "Gamma", mord = 0, dord = 1
 )
-print(fit_spec_gam)
-
-# 4. Mixed covariates & factor-by-strata interactions (canonical coxph contrast coding)
-fit_mixed <- frailtyHL(
-  Surv(time, status) ~ age + sex * strata(event) + (1 | id),
-  data = dat, RandDist = "Normal", mord = 0, dord = 1
-)
-fit_factor <- frailtyHL(
-  Surv(time, status) ~ age + factor(disease) * strata(event) + (1 | id),
-  data = dat, RandDist = "Normal", mord = 0, dord = 1
-)
+summary(fit_specific_gamma)
 ```
 
 For datasets with sparse higher-order recurrences (e.g., `cgd`), cap the event-order

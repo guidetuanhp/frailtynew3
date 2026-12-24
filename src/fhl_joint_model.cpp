@@ -10,13 +10,13 @@ namespace {
 
 inline void jm_check_pos(double val, const char *what, const char *fn) {
     if (!R_FINITE(val) || val <= 1e-10) {
-        Rf_error("%s: %s non-positive or non-finite (%g); variance component at boundary/degenerate", fn, what, val);
+        fhl::throw_error("%s: %s non-positive or non-finite (%g); variance component at boundary/degenerate", fn, what, val);
     }
 }
 
 inline void jm_check_denom(double val, const char *what, const char *fn) {
     if (!R_FINITE(val) || val <= 0.0) {
-        Rf_error("%s: %s denominator non-positive or non-finite (%g); REML/dispersion step degenerate", fn, what, val);
+        fhl::throw_error("%s: %s denominator non-positive or non-finite (%g); REML/dispersion step degenerate", fn, what, val);
     }
 }
 
@@ -38,21 +38,24 @@ struct JmLongBlock {
 
     void init(SEXP y1_s, SEXP X1_s, SEXP Z1_s, const char *fn) {
         if (!Rf_isMatrix(X1_s) || TYPEOF(X1_s) != REALSXP) {
-            Rf_error("X1 must be a numeric matrix in %s", fn);
+            fhl::throw_error("X1 must be a numeric matrix in %s", fn);
         }
         n1 = Rf_nrows(X1_s);
         p1 = Rf_ncols(X1_s);
         if (n1 <= 0) {
-            Rf_error("X1 must have at least 1 row in %s", fn);
+            fhl::throw_error("X1 must have at least 1 row in %s", fn);
         }
         if (TYPEOF(y1_s) != REALSXP || Rf_length(y1_s) != n1) {
-            Rf_error("y1 length mismatch in %s (expected %d)", fn, n1);
+            fhl::throw_error("y1 length mismatch in %s (expected %d)", fn, n1);
         }
         y1 = REAL(y1_s);
+        for (int r = 0; r < n1; ++r) {
+            if (!R_FINITE(y1[r])) fhl::throw_error("y1 contains non-finite values in %s", fn);
+        }
         xz1.init_from_sexp(X1_s, Z1_s, n1);
         qq = xz1.Q;
         if (qq <= 0) {
-            Rf_error("Random-effect dimension must be positive in %s", fn);
+            fhl::throw_error("Random-effect dimension must be positive in %s", fn);
         }
 
         const fhl::XZDesignView v1 = xz1.view();
@@ -168,48 +171,60 @@ struct JmSurvBlock {
         const char *label
     ) {
         if (!Rf_isMatrix(X_s) || TYPEOF(X_s) != REALSXP) {
-            Rf_error("X must be a numeric matrix in %s", label);
+            fhl::throw_error("X must be a numeric matrix in %s", label);
         }
         n = Rf_nrows(X_s);
         p = Rf_ncols(X_s);
         if (n <= 0 || p < 0) {
-            Rf_error("Invalid X dimensions in %s", label);
+            fhl::throw_error("Invalid X dimensions in %s", label);
         }
         if (TYPEOF(del_s) != REALSXP || Rf_length(del_s) != n) {
-            Rf_error("del length mismatch in %s (expected %d)", label, n);
+            fhl::throw_error("del length mismatch in %s (expected %d)", label, n);
         }
         if (Rf_length(idx2_s) != 1) {
-            Rf_error("idx2 must be a positive integer in %s", label);
+            fhl::throw_error("idx2 must be a positive integer in %s", label);
         }
         idx2 = Rf_asInteger(idx2_s);
         if (idx2 == NA_INTEGER || idx2 <= 0) {
-            Rf_error("idx2 must be a positive integer in %s", label);
+            fhl::throw_error("idx2 must be a positive integer in %s", label);
         }
         if (TYPEOF(di_s) != REALSXP || Rf_length(di_s) != idx2) {
-            Rf_error("di length mismatch in %s (expected %d)", label, idx2);
+            fhl::throw_error("di length mismatch in %s (expected %d)", label, idx2);
         }
         if (TYPEOF(beta_h0_s) != REALSXP || Rf_length(beta_h0_s) != p) {
-            Rf_error("beta_h0 length mismatch in %s (expected %d)", label, p);
+            fhl::throw_error("beta_h0 length mismatch in %s (expected %d)", label, p);
         }
 
         xz.init_from_sexp(X_s, Z_s, n);
         qq = xz.Q;
         if (qq <= 0) {
-            Rf_error("Random-effect dimension must be positive in %s", label);
+            fhl::throw_error("Random-effect dimension must be positive in %s", label);
         }
         if (qq_expected >= 0 && qq != qq_expected) {
-            Rf_error("Random-effect dimension mismatch in %s (%d vs %d)", label, qq, qq_expected);
+            fhl::throw_error("Random-effect dimension mismatch in %s (%d vs %d)", label, qq, qq_expected);
         }
         fhl::unpack_risk(Mi_s, risk);
         if (risk.n != n || risk.m != idx2) {
-            Rf_error("Risk-set dimensions (%d x %d) mismatch (%d x %d) in %s",
+            fhl::throw_error("Risk-set dimensions (%d x %d) mismatch (%d x %d) in %s",
                      risk.n, risk.m, n, idx2, label);
         }
 
         del = REAL(del_s);
         di = REAL(di_s);
+        for (int r = 0; r < n; ++r) {
+            if (!R_FINITE(del[r])) fhl::throw_error("del contains non-finite values in %s", label);
+        }
+        for (int k = 0; k < idx2; ++k) {
+            if (!R_FINITE(di[k]) || di[k] <= 0.0) fhl::throw_error("di must be positive finite in %s", label);
+        }
         beta_h.assign(static_cast<std::size_t>(std::max(1, p)), 0.0);
-        if (p > 0) std::copy_n(REAL(beta_h0_s), p, beta_h.data());
+        if (p > 0) {
+            const double *bp = REAL(beta_h0_s);
+            for (int j = 0; j < p; ++j) {
+                if (!R_FINITE(bp[j])) fhl::throw_error("beta_h0 contains non-finite values in %s", label);
+            }
+            std::copy_n(bp, p, beta_h.data());
+        }
 
         zv_vec.resize(static_cast<std::size_t>(n));
         muh.resize(static_cast<std::size_t>(n));
@@ -265,7 +280,7 @@ struct JmSurvBlock {
             muh[static_cast<std::size_t>(r)] += rho * zv_vec[static_cast<std::size_t>(r)];
             const double wi = std::exp(muh[static_cast<std::size_t>(r)]);
             if (!R_FINITE(wi)) {
-                Rf_error("survival linear predictor overflowed (non-finite exp(eta) in joint model)");
+                fhl::throw_error("survival linear predictor overflowed (non-finite exp(eta) in joint model)");
             }
             Wi_vec[static_cast<std::size_t>(r)] = wi;
         }
@@ -274,7 +289,7 @@ struct JmSurvBlock {
         for (int k = 0; k < idx2; ++k) {
             const double dk = denom[static_cast<std::size_t>(k)];
             if (!R_FINITE(dk) || dk <= 0.0) {
-                Rf_error("risk-set denominator degenerate in joint model");
+                fhl::throw_error("risk-set denominator degenerate in joint model");
             }
             const double c_k = di[k] / dk;
             cla0[static_cast<std::size_t>(k)] = c_k;
@@ -412,7 +427,8 @@ struct JmWorkspace {
         v_h0.resize(static_cast<std::size_t>(qq));
         d_prec.resize(static_cast<std::size_t>(qq));
         mv_tmp.resize(static_cast<std::size_t>(qq));
-        pcg_S_inv.resize(static_cast<std::size_t>(std::max(1, pp * pp)));
+        const std::size_t sp_max = static_cast<std::size_t>(std::max(1, pp));
+        pcg_S_inv.resize(fhl::checked_mul_size(sp_max, sp_max, "JmWorkspace::init"));
         step_b_tmp.resize(static_cast<std::size_t>(std::max(1, pp)));
         if (exact_deriv) {
             d2h_buf.resize(static_cast<std::size_t>(r_tot));
@@ -586,20 +602,15 @@ struct JmWorkspace {
         // Tier-L (qq > 2000): matrix-free deterministic PCG with diagonal preconditioner
         for (int j = 0; j < qq; ++j) {
             double d = inv_alpha;
-            if (long_blk && long_blk->is_diag_zz) {
-                d += inv_phi * long_blk->g_zz[static_cast<std::size_t>(j)];
+            if (long_blk) {
+                d += inv_phi * (long_blk->is_diag_zz
+                    ? long_blk->g_zz[static_cast<std::size_t>(j)]
+                    : long_blk->G_zz_sp.coeff(j, j));
             }
             for (int s = 0; s < n_surv; ++s) {
                 d += (rhos[s] * rhos[s]) * surv_list[s]->d0_z[static_cast<std::size_t>(j)];
             }
             d_prec[static_cast<std::size_t>(j)] = (d > 1e-14) ? (1.0 / d) : 1.0;
-        }
-        if (long_blk && !long_blk->is_diag_zz) {
-            for (int j = 0; j < qq; ++j) {
-                const double g_jj = long_blk->G_zz_sp.coeff(j, j);
-                double d = 1.0 / d_prec[static_cast<std::size_t>(j)] + inv_phi * g_jj;
-                d_prec[static_cast<std::size_t>(j)] = (d > 1e-14) ? (1.0 / d) : 1.0;
-            }
         }
 
         auto hzz_mv = [&](const double *v_in, double *y_out) {
@@ -794,11 +805,11 @@ struct JmWorkspace {
         const double dh_val = dhdrho.to_double() - 0.5 * tr_hda.to_double();
         const double d2h_val = d2hdrho2.to_double();
         if (!R_FINITE(d2h_val) || d2h_val <= 0.0) {
-            Rf_error("association update degenerate: d2h/drho2 = %g (zero frailty variance / identical clusters)", d2h_val);
+            fhl::throw_error("association update degenerate: d2h/drho2 = %g (zero frailty variance / identical clusters)", d2h_val);
         }
         const double rho_new = rho + dh_val / d2h_val;
         if (!R_FINITE(rho_new) || std::abs(rho_new) > 1e3) {
-            Rf_error("association parameter diverged (rho = %g); joint model not identifiable on these data", rho_new);
+            fhl::throw_error("association parameter diverged (rho = %g); joint model not identifiable on these data", rho_new);
         }
         (void)pp;
         return rho_new;
@@ -944,7 +955,7 @@ struct JmWorkspace {
         if (!R_FINITE(curv_prof) || curv_prof <= 0.25 * cf_val) curv_prof = cf_val;
         const double curv = curv_prof + std::max(0.0, tr_vv_Gzz);
         if (!R_FINITE(curv) || curv <= 0.0) {
-            Rf_error("association update degenerate: d2h/drho2 = %g (zero frailty variance / identical clusters)", curv);
+            fhl::throw_error("association update degenerate: d2h/drho2 = %g (zero frailty variance / identical clusters)", curv);
         }
 
         double step = 0.85 * (score / curv);
@@ -952,7 +963,7 @@ struct JmWorkspace {
         if (step < -5.0) step = -5.0;
         const double rho_new = rho + step;
         if (!R_FINITE(rho_new) || std::abs(rho_new) > 1e3) {
-            Rf_error("association parameter diverged (rho = %g); joint model not identifiable on these data", rho_new);
+            fhl::throw_error("association parameter diverged (rho = %g); joint model not identifiable on these data", rho_new);
         }
         return rho_new;
     }
@@ -1030,18 +1041,18 @@ void build_jm_rhs(
 
 void parse_jm_scalars(SEXP maxiter_s, SEXP exact_deriv_s, const char *fn, int &maxiter_out, int &exact_deriv_out) {
     if (Rf_length(maxiter_s) != 1) {
-        Rf_error("Maxiter must be a positive integer (>= 1) in %s", fn);
+        fhl::throw_error("Maxiter must be a positive integer (>= 1) in %s", fn);
     }
     maxiter_out = Rf_asInteger(maxiter_s);
     if (maxiter_out == NA_INTEGER || maxiter_out < 1) {
-        Rf_error("Maxiter must be a positive integer (>= 1) in %s", fn);
+        fhl::throw_error("Maxiter must be a positive integer (>= 1) in %s", fn);
     }
     if (Rf_length(exact_deriv_s) != 1) {
-        Rf_error("exact_deriv must be a non-NA logical or integer scalar in %s", fn);
+        fhl::throw_error("exact_deriv must be a non-NA logical or integer scalar in %s", fn);
     }
     const int ed_raw = Rf_asInteger(exact_deriv_s);
     if (ed_raw == NA_INTEGER) {
-        Rf_error("exact_deriv must be a non-NA logical or integer scalar in %s", fn);
+        fhl::throw_error("exact_deriv must be a non-NA logical or integer scalar in %s", fn);
     }
     exact_deriv_out = (ed_raw != 0) ? 1 : 0;
 }
@@ -1066,7 +1077,10 @@ SEXP fhl_fit_jm_cox1(SEXP y1_s, SEXP X1_s, SEXP Z1_s,
         JmSurvBlock surv2;
         surv2.init(del2_s, X2_s, Z2_s, di_s, Mi_s, idx2_s, beta_h0_s, qq, "jmfit2");
         if (TYPEOF(v_h0_s) != REALSXP || Rf_length(v_h0_s) != qq) {
-            Rf_error("v_h0 length mismatch in jmfit2 (expected %d)", qq);
+            fhl::throw_error("v_h0 length mismatch in jmfit2 (expected %d)", qq);
+        }
+        for (int j = 0; j < qq; ++j) {
+            if (!R_FINITE(REAL(v_h0_s)[j])) fhl::throw_error("v_h0 contains non-finite values in jmfit2");
         }
 
         const int p1 = long1.p1;
@@ -1103,7 +1117,7 @@ SEXP fhl_fit_jm_cox1(SEXP y1_s, SEXP X1_s, SEXP Z1_s,
                     if (!ws.solve_step_dispatch(&long1, surv_list, &rho, 1, inv_phi, inv_alpha,
                                                 pp, qq, ws.rhs_jm.data(), ws.rhs_jm.data() + pp,
                                                 ws.beta_vv.data(), ws.beta_vv.data() + pp)) {
-                        Rf_error("jmfit2: joint Hessian H_jm is not positive definite");
+                        fhl::throw_error("jmfit2: joint Hessian H_jm is not positive definite");
                     }
                     double step_inf = 0.0;
                     if (p2 > 0) {
@@ -1122,7 +1136,7 @@ SEXP fhl_fit_jm_cox1(SEXP y1_s, SEXP X1_s, SEXP Z1_s,
                 ws.assemble_x_blocks(&long1, surv_list, p_offs, &rho, 1, inv_phi, pp);
                 if (!ws.factor_outer(&long1, surv_list, &rho, 1, inv_phi, inv_alpha,
                                      pp, qq, nullptr, nullptr, nullptr, nullptr, nullptr)) {
-                    Rf_error("jmfit2: joint Hessian H_jm is not positive definite");
+                    fhl::throw_error("jmfit2: joint Hessian H_jm is not positive definite");
                 }
             } else {
                 build_jm_rhs(&long1, surv_list, p_offs, &rho, 1, inv_phi, ws.v_h0.data(), pp, qq, false, ws);
@@ -1130,7 +1144,7 @@ SEXP fhl_fit_jm_cox1(SEXP y1_s, SEXP X1_s, SEXP Z1_s,
                 if (!ws.factor_outer(&long1, surv_list, &rho, 1, inv_phi, inv_alpha,
                                      pp, qq, ws.rhs_jm.data(), ws.rhs_jm.data() + pp,
                                      ws.beta_vv.data(), ws.beta_vv.data() + pp, nullptr)) {
-                    Rf_error("jmfit2: joint Hessian H_jm is not positive definite");
+                    fhl::throw_error("jmfit2: joint Hessian H_jm is not positive definite");
                 }
                 if (p2 > 0) std::copy_n(ws.beta_vv.data() + p1, p2, surv2.beta_h.data());
                 std::copy_n(ws.beta_vv.data() + pp, qq, ws.v_h0.data());
@@ -1202,10 +1216,13 @@ SEXP fhl_fit_jm_cox1(SEXP y1_s, SEXP X1_s, SEXP Z1_s,
 
             double max_bv = 0.0;
             for (int j = 0; j < r_tot; ++j) {
-                max_bv = std::max(max_bv, std::abs(ws.beta_vv[static_cast<std::size_t>(j)] - ws.old_beta_vv[static_cast<std::size_t>(j)]));
+                const double dj = std::abs(ws.beta_vv[static_cast<std::size_t>(j)] - ws.old_beta_vv[static_cast<std::size_t>(j)]);
+                if (!std::isfinite(dj)) fhl::throw_error("jmfit2: non-finite parameter update");
+                if (dj > max_bv) max_bv = dj;
             }
             std::copy_n(ws.beta_vv.data(), r_tot, ws.old_beta_vv.data());
             const double conv_disp = std::abs(old_phi - phi) + std::abs(old_alpha - alpha) + std::abs(old_rho - rho);
+            if (!std::isfinite(conv_disp)) fhl::throw_error("jmfit2: non-finite dispersion update");
             convergence = (max_bv > conv_disp) ? max_bv : conv_disp;
             i_count++;
         }
@@ -1222,7 +1239,7 @@ SEXP fhl_fit_jm_cox1(SEXP y1_s, SEXP X1_s, SEXP Z1_s,
                     if (!ws.solve_step_dispatch(&long1, surv_list, &rho, 1, inv_phi_fin, inv_alpha_fin,
                                                 pp, qq, ws.rhs_jm.data(), ws.rhs_jm.data() + pp,
                                                 ws.beta_vv.data(), ws.beta_vv.data() + pp)) {
-                        Rf_error("jmfit2: final joint Hessian H_jm is not positive definite");
+                        fhl::throw_error("jmfit2: final joint Hessian H_jm is not positive definite");
                     }
                     double step_inf = 0.0;
                     if (p2 > 0) {
@@ -1242,7 +1259,7 @@ SEXP fhl_fit_jm_cox1(SEXP y1_s, SEXP X1_s, SEXP Z1_s,
             ws.assemble_x_blocks(&long1, surv_list, p_offs, &rho, 1, inv_phi_fin, pp);
             if (!ws.solve_step_dispatch(&long1, surv_list, &rho, 1, inv_phi_fin, inv_alpha_fin,
                                         pp, qq, nullptr, nullptr, nullptr, nullptr, ws.pcg_S_inv.data())) {
-                Rf_error("jmfit2: final joint Hessian H_jm is not positive definite");
+                fhl::throw_error("jmfit2: final joint Hessian H_jm is not positive definite");
             }
         }
 
@@ -1288,7 +1305,10 @@ SEXP fhl_fit_jm_cox2(SEXP y1_s, SEXP X1_s, SEXP Z1_s,
         surv2.init(del2_s, X2_s, Z2_s, di2_s, Mi2_s, idx2_2_s, beta_h0_s, qq, "jmfit3(surv1)");
         surv3.init(del3_s, X3_s, Z3_s, di3_s, Mi3_s, idx2_3_s, beta_h02_s, qq, "jmfit3(surv2)");
         if (TYPEOF(v_h0_s) != REALSXP || Rf_length(v_h0_s) != qq) {
-            Rf_error("v_h0 length mismatch in jmfit3 (expected %d)", qq);
+            fhl::throw_error("v_h0 length mismatch in jmfit3 (expected %d)", qq);
+        }
+        for (int j = 0; j < qq; ++j) {
+            if (!R_FINITE(REAL(v_h0_s)[j])) fhl::throw_error("v_h0 contains non-finite values in jmfit3");
         }
 
         const int p1 = long1.p1;
@@ -1328,7 +1348,7 @@ SEXP fhl_fit_jm_cox2(SEXP y1_s, SEXP X1_s, SEXP Z1_s,
                     if (!ws.solve_step_dispatch(&long1, surv_list, rhos_curr, 2, inv_phi, inv_alpha,
                                                 pp, qq, ws.rhs_jm.data(), ws.rhs_jm.data() + pp,
                                                 ws.beta_vv.data(), ws.beta_vv.data() + pp)) {
-                        Rf_error("jmfit3: joint Hessian H_jm is not positive definite");
+                        fhl::throw_error("jmfit3: joint Hessian H_jm is not positive definite");
                     }
                     double step_inf = 0.0;
                     if (p2 > 0) {
@@ -1353,7 +1373,7 @@ SEXP fhl_fit_jm_cox2(SEXP y1_s, SEXP X1_s, SEXP Z1_s,
                 ws.assemble_x_blocks(&long1, surv_list, p_offs, rhos_curr, 2, inv_phi, pp);
                 if (!ws.factor_outer(&long1, surv_list, rhos_curr, 2, inv_phi, inv_alpha,
                                      pp, qq, nullptr, nullptr, nullptr, nullptr, nullptr)) {
-                    Rf_error("jmfit3: joint Hessian H_jm is not positive definite");
+                    fhl::throw_error("jmfit3: joint Hessian H_jm is not positive definite");
                 }
             } else {
                 build_jm_rhs(&long1, surv_list, p_offs, rhos_curr, 2, inv_phi, ws.v_h0.data(), pp, qq, false, ws);
@@ -1361,7 +1381,7 @@ SEXP fhl_fit_jm_cox2(SEXP y1_s, SEXP X1_s, SEXP Z1_s,
                 if (!ws.factor_outer(&long1, surv_list, rhos_curr, 2, inv_phi, inv_alpha,
                                      pp, qq, ws.rhs_jm.data(), ws.rhs_jm.data() + pp,
                                      ws.beta_vv.data(), ws.beta_vv.data() + pp, nullptr)) {
-                    Rf_error("jmfit3: joint Hessian H_jm is not positive definite");
+                    fhl::throw_error("jmfit3: joint Hessian H_jm is not positive definite");
                 }
                 if (p2 > 0) std::copy_n(ws.beta_vv.data() + p1, p2, surv2.beta_h.data());
                 if (p3 > 0) std::copy_n(ws.beta_vv.data() + p1 + p2, p3, surv3.beta_h.data());
@@ -1440,11 +1460,14 @@ SEXP fhl_fit_jm_cox2(SEXP y1_s, SEXP X1_s, SEXP Z1_s,
 
             double max_bv = 0.0;
             for (int j = 0; j < r_tot; ++j) {
-                max_bv = std::max(max_bv, std::abs(ws.beta_vv[static_cast<std::size_t>(j)] - ws.old_beta_vv[static_cast<std::size_t>(j)]));
+                const double dj = std::abs(ws.beta_vv[static_cast<std::size_t>(j)] - ws.old_beta_vv[static_cast<std::size_t>(j)]);
+                if (!std::isfinite(dj)) fhl::throw_error("jmfit3: non-finite parameter update");
+                if (dj > max_bv) max_bv = dj;
             }
             std::copy_n(ws.beta_vv.data(), r_tot, ws.old_beta_vv.data());
             const double conv_disp = std::abs(old_phi - phi) + std::abs(old_alpha - alpha) +
                                      std::abs(old_rho - rho) + std::abs(old_rho2 - rho2);
+            if (!std::isfinite(conv_disp)) fhl::throw_error("jmfit3: non-finite dispersion update");
             convergence = (max_bv > conv_disp) ? max_bv : conv_disp;
             i_count++;
         }
@@ -1461,7 +1484,7 @@ SEXP fhl_fit_jm_cox2(SEXP y1_s, SEXP X1_s, SEXP Z1_s,
                     if (!ws.solve_step_dispatch(&long1, surv_list, rhos_fin, 2, inv_phi_fin, inv_alpha_fin,
                                                 pp, qq, ws.rhs_jm.data(), ws.rhs_jm.data() + pp,
                                                 ws.beta_vv.data(), ws.beta_vv.data() + pp)) {
-                        Rf_error("jmfit3: final joint Hessian H_jm is not positive definite");
+                        fhl::throw_error("jmfit3: final joint Hessian H_jm is not positive definite");
                     }
                     double step_inf = 0.0;
                     if (p2 > 0) {
@@ -1487,7 +1510,7 @@ SEXP fhl_fit_jm_cox2(SEXP y1_s, SEXP X1_s, SEXP Z1_s,
             ws.assemble_x_blocks(&long1, surv_list, p_offs, rhos_fin, 2, inv_phi_fin, pp);
             if (!ws.solve_step_dispatch(&long1, surv_list, rhos_fin, 2, inv_phi_fin, inv_alpha_fin,
                                         pp, qq, nullptr, nullptr, nullptr, nullptr, ws.pcg_S_inv.data())) {
-                Rf_error("jmfit3: final joint Hessian H_jm is not positive definite");
+                fhl::throw_error("jmfit3: final joint Hessian H_jm is not positive definite");
             }
         }
 
@@ -1530,10 +1553,13 @@ SEXP fhl_fit_jm_frailty(SEXP del1_s, SEXP X1_s, SEXP Z1_s,
         const int qq = surv1.qq;
         surv2.init(del2_s, X2_s, Z2_s, di2_s, Mi2_s, idx2_2_s, beta_h02_s, qq, "jmfit_FM(surv2)");
         if (surv1.n != surv2.n) {
-            Rf_error("Observation counts (%d vs %d) must match in jmfit_FM", surv1.n, surv2.n);
+            fhl::throw_error("Observation counts (%d vs %d) must match in jmfit_FM", surv1.n, surv2.n);
         }
         if (TYPEOF(v_h0_s) != REALSXP || Rf_length(v_h0_s) != qq) {
-            Rf_error("v_h0 length mismatch in jmfit_FM (expected %d)", qq);
+            fhl::throw_error("v_h0 length mismatch in jmfit_FM (expected %d)", qq);
+        }
+        for (int j = 0; j < qq; ++j) {
+            if (!R_FINITE(REAL(v_h0_s)[j])) fhl::throw_error("v_h0 contains non-finite values in jmfit_FM");
         }
 
         const int n = surv1.n;
@@ -1574,7 +1600,7 @@ SEXP fhl_fit_jm_frailty(SEXP del1_s, SEXP X1_s, SEXP Z1_s,
                     if (!ws.solve_step_dispatch(nullptr, surv_list, rhos_curr, 2, 0.0, inv_alpha,
                                                 pp, qq, ws.rhs_jm.data(), ws.rhs_jm.data() + pp,
                                                 ws.beta_vv.data(), ws.beta_vv.data() + pp)) {
-                        Rf_error("jmfit_FM: joint Hessian H_jm is not positive definite");
+                        fhl::throw_error("jmfit_FM: joint Hessian H_jm is not positive definite");
                     }
                     double step_inf = 0.0;
                     if (p1 > 0) {
@@ -1599,7 +1625,7 @@ SEXP fhl_fit_jm_frailty(SEXP del1_s, SEXP X1_s, SEXP Z1_s,
                 ws.assemble_x_blocks(nullptr, surv_list, p_offs, rhos_curr, 2, 0.0, pp);
                 if (!ws.factor_outer(nullptr, surv_list, rhos_curr, 2, 0.0, inv_alpha,
                                      pp, qq, nullptr, nullptr, nullptr, nullptr, &last_logdet_H)) {
-                    Rf_error("jmfit_FM: joint Hessian H_jm is not positive definite");
+                    fhl::throw_error("jmfit_FM: joint Hessian H_jm is not positive definite");
                 }
             } else {
                 build_jm_rhs(nullptr, surv_list, p_offs, rhos_curr, 2, 0.0, ws.v_h0.data(), pp, qq, false, ws);
@@ -1609,7 +1635,7 @@ SEXP fhl_fit_jm_frailty(SEXP del1_s, SEXP X1_s, SEXP Z1_s,
                 if (!ws.factor_outer(nullptr, surv_list, rhos_curr, 2, 0.0, inv_alpha,
                                      pp, qq, ws.rhs_jm.data(), ws.rhs_jm.data() + pp,
                                      ws.beta_vv.data(), ws.beta_vv.data() + pp, &last_logdet_H)) {
-                    Rf_error("jmfit_FM: joint Hessian H_jm is not positive definite");
+                    fhl::throw_error("jmfit_FM: joint Hessian H_jm is not positive definite");
                 }
                 if (p1 > 0) std::copy_n(ws.beta_vv.data(), p1, surv1.beta_h.data());
                 if (p2 > 0) std::copy_n(ws.beta_vv.data() + p1, p2, surv2.beta_h.data());
@@ -1651,14 +1677,17 @@ SEXP fhl_fit_jm_frailty(SEXP del1_s, SEXP X1_s, SEXP Z1_s,
             double diff_beta = 0.0, max_bv = 0.0;
             for (int j = 0; j < pp; ++j) {
                 const double d = std::abs(ws.old_beta_h[static_cast<std::size_t>(j)] - ws.beta_vv[static_cast<std::size_t>(j)]);
+                if (!std::isfinite(d)) fhl::throw_error("jmfit_FM: non-finite parameter update");
                 diff_beta += d;
                 if (d > max_bv) max_bv = d;
             }
             for (int j = 0; j < qq; ++j) {
                 const double d = std::abs(ws.v_h0[static_cast<std::size_t>(j)] - ws.old_v_h0[static_cast<std::size_t>(j)]);
+                if (!std::isfinite(d)) fhl::throw_error("jmfit_FM: non-finite random-effect update");
                 if (d > max_bv) max_bv = d;
             }
             const double conv_disp = std::abs(old_alpha - alpha) + std::abs(old_rho - rho) + diff_beta;
+            if (!std::isfinite(conv_disp)) fhl::throw_error("jmfit_FM: non-finite dispersion update");
             convergence = (max_bv > conv_disp) ? max_bv : conv_disp;
             i_count++;
         }
@@ -1674,7 +1703,7 @@ SEXP fhl_fit_jm_frailty(SEXP del1_s, SEXP X1_s, SEXP Z1_s,
                     if (!ws.solve_step_dispatch(nullptr, surv_list, rhos_fin, 2, 0.0, inv_alpha_fin,
                                                 pp, qq, ws.rhs_jm.data(), ws.rhs_jm.data() + pp,
                                                 ws.beta_vv.data(), ws.beta_vv.data() + pp)) {
-                        Rf_error("jmfit_FM: final joint Hessian H_jm is not positive definite");
+                        fhl::throw_error("jmfit_FM: final joint Hessian H_jm is not positive definite");
                     }
                     double step_inf = 0.0;
                     if (p1 > 0) {
@@ -1700,7 +1729,7 @@ SEXP fhl_fit_jm_frailty(SEXP del1_s, SEXP X1_s, SEXP Z1_s,
             ws.assemble_x_blocks(nullptr, surv_list, p_offs, rhos_fin, 2, 0.0, pp);
             if (!ws.factor_outer(nullptr, surv_list, rhos_fin, 2, 0.0, inv_alpha_fin,
                                  pp, qq, nullptr, nullptr, nullptr, nullptr, &last_logdet_H)) {
-                Rf_error("jmfit_FM: final joint Hessian H_jm is not positive definite");
+                fhl::throw_error("jmfit_FM: final joint Hessian H_jm is not positive definite");
             }
             const double tr_iz_fin = ws.compute_tr_iz(qq);
             fhl::DoubleDouble ss_v_fin{};

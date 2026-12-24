@@ -1,6 +1,29 @@
 # ==============================================================================
 # Model Frames, Design Matrices & Risk-Set Construction (Frailty / HGLM)
 # ==============================================================================
+fhl_strata_checked <- function(..., na.group = FALSE, shortlabel = FALSE, sep = ", ") {
+  args <- list(...)
+  for (a in args) {
+    if (is.numeric(a) && any(is.infinite(a) | is.nan(a))) {
+      stop("Missing or non-finite values in strata() are not allowed")
+    }
+  }
+  mc <- match.call()
+  mc[[1L]] <- quote(survival::strata)
+  eval.parent(mc)
+}
+
+fhl_re_group_vars <- function(formula) {
+  if (!inherits(formula, "formula") || length(formula) < 3L) {
+    return(character(0L))
+  }
+  bars <- expandSlash(findbars(formula[[3L]]))
+  if (!length(bars)) {
+    return(character(0L))
+  }
+  unique(unlist(lapply(bars, function(b) all.vars(b[[3L]])), use.names = FALSE))
+}
+
 FrailtyFrames <-
   function(
     mc, formula, contrasts, vnms = character(0),
@@ -23,10 +46,9 @@ FrailtyFrames <-
     if (!inherits(fixed.form, "formula"))
       fixed.form <- stats::as.formula(substitute(foo ~ 1, list(foo = fixed.form)), env = environment(formula))
     form_env <- environment(formula)
-    if (isTRUE(allow_strata) && is.environment(form_env) &&
-        !exists("strata", envir = form_env, mode = "function", inherits = TRUE)) {
+    if (isTRUE(allow_strata) && is.environment(form_env)) {
       form_env <- new.env(parent = form_env)
-      form_env$strata <- survival::strata
+      form_env$strata <- fhl_strata_checked
     }
     environment(fixed.form) <- environment(frame.form) <- form_env
     mf$formula <- frame.form
@@ -48,7 +70,12 @@ FrailtyFrames <-
     sp_arg <- if (isTRUE(allow_strata)) "strata" else NULL
     mt <- if ("." %in% all.vars(fixed.form)) {
       resp_idx <- attr(attr(mf, "terms"), "response")
-      drop_cols <- unique(c(if (!is.null(resp_idx) && resp_idx > 0L) resp_idx, grep("^\\(", names(mf))))
+      re_vars <- setdiff(fhl_re_group_vars(formula), all.vars(fixed.form))
+      drop_cols <- unique(c(
+        if (!is.null(resp_idx) && resp_idx > 0L) resp_idx,
+        grep("^\\(", names(mf)),
+        which(names(mf) %in% re_vars)
+      ))
       mf_rhs <- if (length(drop_cols)) mf[, -drop_cols, drop = FALSE] else mf
       terms(fixed.form, specials = sp_arg, data = mf_rhs)
     } else {
@@ -594,7 +621,12 @@ HGLMFrames <-
     }
     mt <- if ("." %in% all.vars(fixed.form)) {
       resp_idx <- attr(attr(mf, "terms"), "response")
-      drop_cols <- unique(c(if (!is.null(resp_idx) && resp_idx > 0L) resp_idx, grep("^\\(", names(mf))))
+      re_vars <- setdiff(fhl_re_group_vars(formula), all.vars(fixed.form))
+      drop_cols <- unique(c(
+        if (!is.null(resp_idx) && resp_idx > 0L) resp_idx,
+        grep("^\\(", names(mf)),
+        which(names(mf) %in% re_vars)
+      ))
       mf_rhs <- if (length(drop_cols)) mf[, -drop_cols, drop = FALSE] else mf
       terms(fixed.form, data = mf_rhs)
     } else {
@@ -656,15 +688,15 @@ HGLMFactorList <-
   function(formula, fr, rmInt, drop, sparse = FALSE, group_fast = FALSE) {
     mf <- fr$mf
     bars <- expandSlash(findbars(formula[[3]]))
-    for (i in 1:length(bars)) {
+    if (!length(bars))
+      stop("No random effects terms specified in formula")
+    for (i in seq_along(bars)) {
       checkcorr <- findplus(bars[[i]])
       if (checkcorr == 1)
         stop("Correlated random effects are not currently allowed in the HGLM routines")
       if (checkcorr == -1)
-        stop("You do not need to specify '-1' for no intercept it is done be default")
+        stop("You do not need to specify '-1' for no intercept; it is done by default")
     }
-    if (!length(bars))
-      stop("No random effects terms specified in formula")
     names(bars) <- unlist(lapply(bars, function(x) paste(deparse(x[[3]]), collapse = "")))
     fl <- lapply(bars, function(x) {
       if (is.numeric(x[[2L]]) && all(as.numeric(x[[2L]]) == 0))
@@ -732,9 +764,9 @@ HGLMFactorList <-
       }
       ans
     })
-    Design <- list(0)
-    Subject <- list(0)
-    for (i in 1:length(fl)) {
+    Design <- vector("list", length(fl))
+    Subject <- vector("list", length(fl))
+    for (i in seq_along(fl)) {
       Subject[[i]] <- as.factor(fl[[i]]$f)
       if (!is.null(fl[[i]]$Design)) {
         Design[[i]] <- fl[[i]]$Design
@@ -771,7 +803,6 @@ design_hglm <-
     namesX <- names(fr$fixef)
     namesY <- names(fr$mf)[1]
     y <- matrix(fr$Y, length(fr$Y), 1)
-    if (is.null(BinomialDen)) BinomialDen <- (y + 1) / (y + 1)
     x <- fr$X
     n <- nrow(x)
     p <- ncol(x)
@@ -793,7 +824,7 @@ design_hglm <-
       }
       nrand <- length(z)
       q <- rep(0, nrand)
-      for (i in 1:nrand) {
+      for (i in seq_len(nrand)) {
         q[i] <- dim(z[[i]])[2]
       }
       if (nrand == 1L) {
@@ -804,9 +835,8 @@ design_hglm <-
       z <- zz
     } else {
       z <- NULL
-      nrand <- 1
+      nrand <- 1L
       q <- rep(0, nrand)
-      for (i in 1:nrand) q[i] <- 0
     }
     qcum <- cumsum(c(0, q))
     v_h <- matrix(0, qcum[nrand + 1], 1)

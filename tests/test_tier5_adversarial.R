@@ -401,149 +401,194 @@ stopifnot(
 )
 
 # ==============================================================================
-# Tier-5 Hardening Additions: Q > 2000, full_matrix=T/F, ipcw.left, ABI & Edge Cases
+# Tier-5 Hardening Additions: Q > 2000 (gated for CRAN), ipcw.left, ABI & Edges
 # ==============================================================================
 old_full <- getOption("frailtyHL.full_matrix")
 old_na_t5 <- getOption("na.action")
 
-# --- Block 1: Cox Gamma / Normal / AR(1) Q > 2000, full_matrix = T/F, p = 0 ---
-set.seed(5001)
-n_cl <- 2001L
-id_g <- factor(rep(seq_len(n_cl), each = 2L))
-N_g <- length(id_g)
-x1 <- rnorm(N_g); x2 <- rbinom(N_g, 1L, 0.5)
-t0_g <- runif(N_g, 0, 0.25)
-t1_g <- t0_g + rexp(N_g, exp(0.35 * x1 - 0.25 * x2 + rnorm(n_cl, 0, 0.4)[as.integer(id_g)]))
-c_g <- t0_g + rexp(N_g, 0.25)
-df_g <- data.frame(t0 = t0_g, t1 = pmin(t1_g, c_g), status = as.integer(t1_g <= c_g), x1 = x1, x2 = x2, id = id_g)
+if (nzchar(Sys.getenv("FRAILTYHL_LONG_TESTS"))) {
+  # --- Block 1: Cox Gamma / Normal / AR(1) Q > 2000, full_matrix = T/F, p = 0 ---
+  set.seed(5001)
+  n_cl <- 2001L
+  id_g <- factor(rep(seq_len(n_cl), each = 2L))
+  N_g <- length(id_g)
+  x1 <- rnorm(N_g); x2 <- rbinom(N_g, 1L, 0.5)
+  t0_g <- runif(N_g, 0, 0.25)
+  t1_g <- t0_g + rexp(N_g, exp(0.35 * x1 - 0.25 * x2 + rnorm(n_cl, 0, 0.4)[as.integer(id_g)]))
+  c_g <- t0_g + rexp(N_g, 0.25)
+  df_g <- data.frame(t0 = t0_g, t1 = pmin(t1_g, c_g), status = as.integer(t1_g <= c_g), x1 = x1, x2 = x2, id = id_g)
 
-options(frailtyHL.full_matrix = FALSE)
-invisible(capture.output({
-  # Cox Gamma Q>2000: LTRC + mord=1 + dord=2 + exact.deriv=T, varfixed=T, p=0, full_matrix parity
-  fg_m1d2 <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ x1 + x2 + (1 | id), data = df_g,
-                                        RandDist = "Gamma", mord = 1, dord = 2, exact.deriv = TRUE, Maxiter = 1))
-  stopifnot(is.null(fg_m1d2$Hinv), is.null(fg_m1d2$Hinv_u),
-            all(is.finite(fg_m1d2$FixCoef[, 1L])), all(is.finite(fg_m1d2$RandCoef[, 1L])))
-  print(fg_m1d2); summary(fg_m1d2)
-
-  fg_vf <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ x1 + x2 + (1 | id), data = df_g,
-                                      RandDist = "Gamma", mord = 0, dord = 1, varfixed = TRUE, varinit = 0.4, Maxiter = 1))
-  stopifnot(is.null(fg_vf$Hinv), abs(as.numeric(fg_vf$RandCoef[1L, 1L]) - 0.4) < 1e-12)
-
-  fg_p0 <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ 1 + (1 | id), data = df_g,
-                                      RandDist = "Gamma", mord = 0, dord = 1, Maxiter = 1))
-  stopifnot(nrow(fg_p0$FixCoef) == 0L, is.finite(fg_p0$RandCoef[1L, 1L]))
-
-  fg_c <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ x1 + x2 + (1 | id), data = df_g,
-                                     RandDist = "Gamma", mord = 0, dord = 0, Maxiter = 1))
-  options(frailtyHL.full_matrix = TRUE)
-  fg_f <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ x1 + x2 + (1 | id), data = df_g,
-                                     RandDist = "Gamma", mord = 0, dord = 0, Maxiter = 1))
   options(frailtyHL.full_matrix = FALSE)
-  stopifnot(!is.null(fg_f$Hinv), !is.null(fg_f$Hinv_u),
-            all(dim(fg_f$Hinv) == c(2L + n_cl, 2L + n_cl)),
-            max(abs(fg_c$FixCoef[, 1L] - fg_f$FixCoef[, 1L])) < 1e-10,
-            max(abs(fg_c$FixCoef[, 2L] - sqrt(diag(fg_f$Hinv)[1:2]))) < 1e-10,
-            max(abs(fg_c$RandCoef[, 1L] - fg_f$RandCoef[, 1L])) < 1e-10,
-            max(abs(fg_c$aic - fg_f$aic)) < 1e-8)
+  invisible(capture.output({
+    # Cox Gamma Q>2000: LTRC + mord=1 + dord=2 + exact.deriv=T, varfixed=T, p=0, full_matrix parity
+    fg_m1d2 <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ x1 + x2 + (1 | id), data = df_g,
+                                          RandDist = "Gamma", mord = 1, dord = 2, exact.deriv = TRUE, Maxiter = 1))
+    stopifnot(is.null(fg_m1d2$Hinv), is.null(fg_m1d2$Hinv_u),
+              all(is.finite(fg_m1d2$FixCoef[, 1L])), all(is.finite(fg_m1d2$RandCoef[, 1L])))
+    print(fg_m1d2); summary(fg_m1d2)
 
-  # Cox Normal Q=550 (panel SE tier) + Q=2001 (mord=1, dord=2, p=0, full_matrix parity dord=0 & dord=1)
-  df_n550 <- df_g[seq_len(550L * 2L), ]; df_n550$id <- droplevels(df_n550$id)
-  fn_550 <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ x1 + x2 + (1 | id), data = df_n550,
-                                       RandDist = "Normal", mord = 1, dord = 1, Maxiter = 5))
-  stopifnot(all(is.finite(fn_550$FixCoef[, 1L])), all(is.finite(fn_550$RandCoef[, 1L])))
+    fg_vf <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ x1 + x2 + (1 | id), data = df_g,
+                                        RandDist = "Gamma", mord = 0, dord = 1, varfixed = TRUE, varinit = 0.4, Maxiter = 1))
+    stopifnot(is.null(fg_vf$Hinv), abs(as.numeric(fg_vf$RandCoef[1L, 1L]) - 0.4) < 1e-12)
 
-  fn_p0 <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ 1 + (1 | id), data = df_g,
-                                      RandDist = "Normal", mord = 0, dord = 1, Maxiter = 1))
-  stopifnot(nrow(fn_p0$FixCoef) == 0L, is.finite(fn_p0$RandCoef[1L, 1L]))
+    fg_p0 <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ 1 + (1 | id), data = df_g,
+                                        RandDist = "Gamma", mord = 0, dord = 1, Maxiter = 1))
+    stopifnot(nrow(fg_p0$FixCoef) == 0L, is.finite(fg_p0$RandCoef[1L, 1L]))
 
-  for (dd in c(0L, 1L)) {
-    options(frailtyHL.full_matrix = FALSE)
-    fn_c <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ x1 + x2 + (1 | id), data = df_g,
-                                       RandDist = "Normal", mord = 0, dord = dd, Maxiter = 1))
+    fg_c <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ x1 + x2 + (1 | id), data = df_g,
+                                       RandDist = "Gamma", mord = 0, dord = 0, Maxiter = 1))
     options(frailtyHL.full_matrix = TRUE)
-    fn_f <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ x1 + x2 + (1 | id), data = df_g,
-                                       RandDist = "Normal", mord = 0, dord = dd, Maxiter = 1))
+    fg_f <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ x1 + x2 + (1 | id), data = df_g,
+                                       RandDist = "Gamma", mord = 0, dord = 0, Maxiter = 1))
     options(frailtyHL.full_matrix = FALSE)
-    stopifnot(is.null(fn_c$Hinv), !is.null(fn_f$Hinv),
-              max(abs(fn_c$FixCoef[, 1L] - fn_f$FixCoef[, 1L])) < 1e-10,
-              max(abs(fn_c$FixCoef[, 2L] - sqrt(diag(fn_f$Hinv)[1:2]))) < 1e-10,
-              max(abs(fn_c$RandCoef[, 1L] - fn_f$RandCoef[, 1L])) < 1e-10,
-              max(abs(fn_c$aic - fn_f$aic)) < 1e-8)
-  }
-  fn_m1d2 <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ x1 + x2 + (1 | id), data = df_g,
-                                        RandDist = "Normal", mord = 1, dord = 2, Maxiter = 1))
-  stopifnot(is.null(fn_m1d2$Hinv), all(is.finite(fn_m1d2$FixCoef[, 1L])))
+    stopifnot(!is.null(fg_f$Hinv), !is.null(fg_f$Hinv_u),
+              all(dim(fg_f$Hinv) == c(2L + n_cl, 2L + n_cl)),
+              max(abs(fg_c$FixCoef[, 1L] - fg_f$FixCoef[, 1L])) < 1e-10,
+              max(abs(fg_c$FixCoef[, 2L] - sqrt(diag(fg_f$Hinv)[1:2]))) < 1e-10,
+              max(abs(fg_c$RandCoef[, 1L] - fg_f$RandCoef[, 1L])) < 1e-10,
+              max(abs(fg_c$aic - fg_f$aic)) < 1e-8)
 
-  # Cox AR(1) n=1505 (Tier-L Lanczos uneven {1,2,3} LTRC dord=0,1,2) & n=2001 (p=0, varfixed, full_matrix)
-  sz_1505 <- rep(c(1L, 2L, 3L, 2L), length.out = 1505L)
-  id_a15 <- factor(rep(seq_len(1505L), times = sz_1505))
-  N_a15 <- length(id_a15)
-  df_a15 <- data.frame(t0 = runif(N_a15, 0, 0.2), status = rbinom(N_a15, 1L, 0.75),
-                       x1 = rnorm(N_a15), x2 = rbinom(N_a15, 1L, 0.5), id = id_a15)
-  df_a15$t1 <- df_a15$t0 + rexp(N_a15, exp(0.3 * df_a15$x1))
-  for (dd in c(0L, 1L, 2L)) {
-    fa15 <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ x1 + x2 + (1 | id), data = df_a15,
-                                       RandDist = "AR1", mord = 0, dord = dd, Maxiter = 5))
-    stopifnot(all(is.finite(fa15$FixCoef[, 1L])), is.finite(fa15$RandCoef[1L, 1L]), is.finite(fa15$rho))
-  }
-  sz_2001 <- rep(c(1L, 2L, 3L), length.out = 2001L)
-  id_a20 <- factor(rep(seq_len(2001L), times = sz_2001))
-  N_a20 <- length(id_a20)
-  df_a20 <- data.frame(t0 = runif(N_a20, 0, 0.2), status = rbinom(N_a20, 1L, 0.75),
-                       x1 = rnorm(N_a20), id = id_a20)
-  df_a20$t1 <- df_a20$t0 + rexp(N_a20, exp(0.3 * df_a20$x1))
-  fa_p0 <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ 1 + (1 | id), data = df_a20,
-                                      RandDist = "AR1", mord = 0, dord = 1, Maxiter = 2))
-  fa_vf <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ x1 + (1 | id), data = df_a20,
-                                      RandDist = "AR1", mord = 0, dord = 1, varfixed = TRUE, varinit = 0.3, Maxiter = 2))
-  stopifnot(nrow(fa_p0$FixCoef) == 0L, abs(fa_vf$RandCoef[1L, 1L] - 0.3) < 1e-12)
-  options(frailtyHL.full_matrix = FALSE)
-  fa_c <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ x1 + (1 | id), data = df_a20,
-                                     RandDist = "AR1", mord = 0, dord = 1, Maxiter = 1))
-  options(frailtyHL.full_matrix = TRUE)
-  fa_f <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ x1 + (1 | id), data = df_a20,
-                                     RandDist = "AR1", mord = 0, dord = 1, Maxiter = 1))
-  options(frailtyHL.full_matrix = FALSE)
-  stopifnot(is.null(fa_c$Hinv), !is.null(fa_f$Hinv),
-            max(abs(fa_c$FixCoef[, 1L] - fa_f$FixCoef[, 1L])) < 1e-10,
-            max(abs(fa_c$aic - fa_f$aic)) < 1e-8)
-}))
+    # Cox Normal Q=550 (panel SE tier) + Q=2001 (mord=1, dord=2, p=0, full_matrix parity dord=0 & dord=1)
+    df_n550 <- df_g[seq_len(550L * 2L), ]; df_n550$id <- droplevels(df_n550$id)
+    fn_550 <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ x1 + x2 + (1 | id), data = df_n550,
+                                         RandDist = "Normal", mord = 1, dord = 1, Maxiter = 5))
+    stopifnot(all(is.finite(fn_550$FixCoef[, 1L])), all(is.finite(fn_550$RandCoef[, 1L])))
 
-# --- Block 2: CR dim_Z > 2000, full_matrix = T/F, ipcw.left = TRUE, exact.deriv = TRUE ---
-set.seed(5002)
-n_cr0 <- 2001L
-df_cr0 <- data.frame(time = rexp(n_cr0 * 2L, 0.5) + 0.05,
-                     status = sample(0:2, n_cr0 * 2L, replace = TRUE, prob = c(0.25, 0.4, 0.35)),
-                     x1 = rnorm(n_cr0 * 2L), id = rep(seq_len(n_cr0), each = 2L))
-n_cr2 <- 1001L
-df_cr2 <- df_cr0[seq_len(n_cr2 * 2L), ]
+    fn_p0 <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ 1 + (1 | id), data = df_g,
+                                        RandDist = "Normal", mord = 0, dord = 1, Maxiter = 1))
+    stopifnot(nrow(fn_p0$FixCoef) == 0L, is.finite(fn_p0$RandCoef[1L, 1L]))
+
+    for (dd in c(0L, 1L)) {
+      options(frailtyHL.full_matrix = FALSE)
+      fn_c <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ x1 + x2 + (1 | id), data = df_g,
+                                         RandDist = "Normal", mord = 0, dord = dd, Maxiter = 1))
+      options(frailtyHL.full_matrix = TRUE)
+      fn_f <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ x1 + x2 + (1 | id), data = df_g,
+                                         RandDist = "Normal", mord = 0, dord = dd, Maxiter = 1))
+      options(frailtyHL.full_matrix = FALSE)
+      stopifnot(is.null(fn_c$Hinv), !is.null(fn_f$Hinv),
+                max(abs(fn_c$FixCoef[, 1L] - fn_f$FixCoef[, 1L])) < 1e-10,
+                max(abs(fn_c$FixCoef[, 2L] - sqrt(diag(fn_f$Hinv)[1:2]))) < 1e-10,
+                max(abs(fn_c$RandCoef[, 1L] - fn_f$RandCoef[, 1L])) < 1e-10,
+                max(abs(fn_c$aic - fn_f$aic)) < 1e-8)
+    }
+    fn_m1d2 <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ x1 + x2 + (1 | id), data = df_g,
+                                          RandDist = "Normal", mord = 1, dord = 2, Maxiter = 1))
+    stopifnot(is.null(fn_m1d2$Hinv), all(is.finite(fn_m1d2$FixCoef[, 1L])))
+
+    # Cox AR(1) n=1505 (Tier-L Lanczos uneven {1,2,3} LTRC dord=0,1,2) & n=2001 (p=0, varfixed, full_matrix)
+    sz_1505 <- rep(c(1L, 2L, 3L, 2L), length.out = 1505L)
+    id_a15 <- factor(rep(seq_len(1505L), times = sz_1505))
+    N_a15 <- length(id_a15)
+    df_a15 <- data.frame(t0 = runif(N_a15, 0, 0.2), status = rbinom(N_a15, 1L, 0.75),
+                         x1 = rnorm(N_a15), x2 = rbinom(N_a15, 1L, 0.5), id = id_a15)
+    df_a15$t1 <- df_a15$t0 + rexp(N_a15, exp(0.3 * df_a15$x1))
+    for (dd in c(0L, 1L, 2L)) {
+      fa15 <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ x1 + x2 + (1 | id), data = df_a15,
+                                         RandDist = "AR1", mord = 0, dord = dd, Maxiter = 5))
+      stopifnot(all(is.finite(fa15$FixCoef[, 1L])), is.finite(fa15$RandCoef[1L, 1L]), is.finite(fa15$rho))
+    }
+    sz_2001 <- rep(c(1L, 2L, 3L), length.out = 2001L)
+    id_a20 <- factor(rep(seq_len(2001L), times = sz_2001))
+    N_a20 <- length(id_a20)
+    df_a20 <- data.frame(t0 = runif(N_a20, 0, 0.2), status = rbinom(N_a20, 1L, 0.75),
+                         x1 = rnorm(N_a20), id = id_a20)
+    df_a20$t1 <- df_a20$t0 + rexp(N_a20, exp(0.3 * df_a20$x1))
+    fa_p0 <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ 1 + (1 | id), data = df_a20,
+                                        RandDist = "AR1", mord = 0, dord = 1, Maxiter = 2))
+    fa_vf <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ x1 + (1 | id), data = df_a20,
+                                        RandDist = "AR1", mord = 0, dord = 1, varfixed = TRUE, varinit = 0.3, Maxiter = 2))
+    stopifnot(nrow(fa_p0$FixCoef) == 0L, abs(fa_vf$RandCoef[1L, 1L] - 0.3) < 1e-12)
+    options(frailtyHL.full_matrix = FALSE)
+    fa_c <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ x1 + (1 | id), data = df_a20,
+                                       RandDist = "AR1", mord = 0, dord = 1, Maxiter = 1))
+    options(frailtyHL.full_matrix = TRUE)
+    fa_f <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ x1 + (1 | id), data = df_a20,
+                                       RandDist = "AR1", mord = 0, dord = 1, Maxiter = 1))
+    options(frailtyHL.full_matrix = FALSE)
+    stopifnot(is.null(fa_c$Hinv), !is.null(fa_f$Hinv),
+              max(abs(fa_c$FixCoef[, 1L] - fa_f$FixCoef[, 1L])) < 1e-10,
+              max(abs(fa_c$aic - fa_f$aic)) < 1e-8)
+  }))
+
+  # --- Block 2a: CR dim_Z > 2000, full_matrix = T/F ---
+  set.seed(5002)
+  n_cr0 <- 2001L
+  df_cr0 <- data.frame(time = rexp(n_cr0 * 2L, 0.5) + 0.05,
+                       status = sample(0:2, n_cr0 * 2L, replace = TRUE, prob = c(0.25, 0.4, 0.35)),
+                       x1 = rnorm(n_cr0 * 2L), id = rep(seq_len(n_cr0), each = 2L))
+  n_cr2 <- 1001L
+  df_cr2 <- df_cr0[seq_len(n_cr2 * 2L), ]
+  invisible(capture.output({
+    options(frailtyHL.full_matrix = FALSE)
+    f_cr_o2 <- suppressWarnings(hlike.frailty(CmpRsk(time, status) ~ x1 + cluster(id), data = df_cr0,
+      inits = list(beta = c(0, 0), theta = matrix(0.2, 1, 1), v = matrix(0, n_cr0, 1)),
+      order = 2, frailty.cov = "none", exact.deriv = TRUE, MAX.ITER = 1))
+    stopifnot(is.null(f_cr_o2$H), is.null(f_cr_o2$H0), all(is.finite(f_cr_o2$beta$Estimate)))
+    print(f_cr_o2); summary(f_cr_o2)
+
+    f_cr_sh_c <- suppressWarnings(hlike.frailty(CmpRsk(time, status) ~ x1 + cluster(id), data = df_cr0,
+      inits = list(beta = 0, theta = matrix(0.2, 1, 1), v = matrix(0, n_cr0, 1)),
+      order = 1, frailty.cov = "none", subHazard = TRUE, MAX.ITER = 1))
+    options(frailtyHL.full_matrix = TRUE)
+    f_cr_sh_f <- suppressWarnings(hlike.frailty(CmpRsk(time, status) ~ x1 + cluster(id), data = df_cr0,
+      inits = list(beta = 0, theta = matrix(0.2, 1, 1), v = matrix(0, n_cr0, 1)),
+      order = 1, frailty.cov = "none", subHazard = TRUE, MAX.ITER = 1))
+    options(frailtyHL.full_matrix = FALSE)
+    stopifnot(is.null(f_cr_sh_c$H), !is.null(f_cr_sh_f$H), !is.null(f_cr_sh_f$H0),
+              max(abs(f_cr_sh_c$beta$Estimate - f_cr_sh_f$beta$Estimate)) < 1e-9)
+
+    for (ct in c("independent", "exchangeable")) {
+      f_cr_ct <- suppressWarnings(hlike.frailty(CmpRsk(time, status) ~ x1 + cluster(id), data = df_cr2,
+        inits = list(beta = c(0, 0), theta = diag(0.2, 2), v = matrix(0, n_cr2, 2)),
+        order = 1, frailty.cov = ct, exact.deriv = TRUE, MAX.ITER = 1))
+      stopifnot(is.null(f_cr_ct$H), all(is.finite(f_cr_ct$beta$Estimate)))
+    }
+  }))
+
+  # --- Block 3a: JM q>2000, AFT Q>2000, VS q>2000 ---
+  set.seed(5003)
+  q_jm <- 2001L
+  id_jm <- rep(seq_len(q_jm), each = 2L)
+  v_jm <- rnorm(q_jm, 0, 0.4)
+  df_jml <- data.frame(y = 1 + 0.5 * rnorm(2L * q_jm) + v_jm[id_jm] + rnorm(2L * q_jm, 0, 0.5),
+                       x = rnorm(2L * q_jm), id = id_jm)
+  df_jms <- data.frame(id = seq_len(q_jm),
+                       t1 = rexp(q_jm, 0.5), d1 = rbinom(q_jm, 1L, 0.7),
+                       t2 = rexp(q_jm, 0.5), d2 = rbinom(q_jm, 1L, 0.7),
+                       xs = rnorm(q_jm))
+  j1 <- jointmodeling(RespDist = "gaussian", LinPred = y ~ x + (1 | id), RandDist = "gaussian")
+  j2 <- jointmodeling(RespDist = "FM", LinPred = Surv(t1, d1) ~ xs + (1 | id))
+  j3 <- jointmodeling(RespDist = "FM", LinPred = Surv(t2, d2) ~ xs + (1 | id))
+  invisible(capture.output({
+    r_jm2 <- suppressWarnings(jmfit(list(j1, j2), list(df_jml, df_jms), Maxiter = 2, exact.deriv = TRUE))
+    r_jm3 <- suppressWarnings(jmfit(list(j1, j2, j3), list(df_jml, df_jms), Maxiter = 2, exact.deriv = TRUE))
+    r_jmfm <- suppressWarnings(jmfit(j2, df_jms, jm2 = j3, data2 = df_jms, Maxiter = 2, exact.deriv = TRUE))
+    stopifnot(all(is.finite(r_jm2$F.Est)), all(is.finite(r_jm3$F.Est)), all(is.finite(r_jmfm$F.Est)))
+
+    df_aft <- data.frame(y = exp(1 + 0.4 * df_g$x1 + rnorm(N_g, 0, 0.4)),
+                         d = rbinom(N_g, 1L, 0.8), x1 = df_g$x1,
+                         g1 = factor(rep(seq_len(1001L), length.out = N_g)),
+                         g2 = factor(((seq_len(N_g) * 7L) %% 1001L) + 1L),
+                         id = df_g$id)
+    df_aft$d[1:2] <- 1L
+    fa1_m0 <- mlmfit(jointmodeling(RespDist = "AFT", LinPred = Surv(y, d) ~ x1 + (1 | id), RandDist = "gaussian"), data = df_aft, mord = 0, Maxiter = 50)
+    fa1_m1 <- mlmfit(jointmodeling(RespDist = "AFT", LinPred = Surv(y, d) ~ x1 + (1 | id), RandDist = "gaussian"), data = df_aft, mord = 1, Maxiter = 50)
+    fa2_m1 <- mlmfit(jointmodeling(RespDist = "AFT", LinPred = Surv(y, d) ~ x1 + (1 | g1) + (1 | g2), RandDist = "gaussian"), data = df_aft, mord = 1, Maxiter = 50)
+    stopifnot(all(is.finite(fa1_m0$F.Est[, 1L])), all(is.finite(fa1_m1$F.Est[, 1L])), all(is.finite(fa2_m1$F.Est[, 1L])))
+
+    X_vs <- matrix(rnorm(N_g * 3L), ncol = 3L, dimnames = list(NULL, paste0("x", 1:3)))
+    df_vs <- data.frame(time = df_g$t1, status = df_g$status, X_vs, id = df_g$id)
+    f_vs <- frailty.vs(Surv(time, status) ~ x1 + x2 + x3 + (1 | id), data = df_vs, model = "lognorm",
+                       penalty = "LASSO", tun1 = c(0.05, 0.1), B = c(0.3, 0, 0),
+                       v = list(rep(0, n_cl)), alpha = 0.2, varfixed = TRUE)
+    stopifnot(all(is.finite(f_vs$beta)), abs(f_vs$alpha[1L] - 0.2) < 1e-12)
+  }))
+}
+
+# --- Block 2b & 3b: Fast ipcw.left, boundary theta, AFT sparse-Z & varnonneg ---
+set.seed(5004)
 invisible(capture.output({
-  options(frailtyHL.full_matrix = FALSE)
-  f_cr_o2 <- suppressWarnings(hlike.frailty(CmpRsk(time, status) ~ x1 + cluster(id), data = df_cr0,
-    inits = list(beta = c(0, 0), theta = matrix(0.2, 1, 1), v = matrix(0, n_cr0, 1)),
-    order = 2, frailty.cov = "none", exact.deriv = TRUE, MAX.ITER = 1))
-  stopifnot(is.null(f_cr_o2$H), is.null(f_cr_o2$H0), all(is.finite(f_cr_o2$beta$Estimate)))
-  print(f_cr_o2); summary(f_cr_o2)
-
-  f_cr_sh_c <- suppressWarnings(hlike.frailty(CmpRsk(time, status) ~ x1 + cluster(id), data = df_cr0,
-    inits = list(beta = 0, theta = matrix(0.2, 1, 1), v = matrix(0, n_cr0, 1)),
-    order = 1, frailty.cov = "none", subHazard = TRUE, MAX.ITER = 1))
-  options(frailtyHL.full_matrix = TRUE)
-  f_cr_sh_f <- suppressWarnings(hlike.frailty(CmpRsk(time, status) ~ x1 + cluster(id), data = df_cr0,
-    inits = list(beta = 0, theta = matrix(0.2, 1, 1), v = matrix(0, n_cr0, 1)),
-    order = 1, frailty.cov = "none", subHazard = TRUE, MAX.ITER = 1))
-  options(frailtyHL.full_matrix = FALSE)
-  stopifnot(is.null(f_cr_sh_c$H), !is.null(f_cr_sh_f$H), !is.null(f_cr_sh_f$H0),
-            max(abs(f_cr_sh_c$beta$Estimate - f_cr_sh_f$beta$Estimate)) < 1e-9)
-
-  for (ct in c("independent", "exchangeable")) {
-    f_cr_ct <- suppressWarnings(hlike.frailty(CmpRsk(time, status) ~ x1 + cluster(id), data = df_cr2,
-      inits = list(beta = c(0, 0), theta = diag(0.2, 2), v = matrix(0, n_cr2, 2)),
-      order = 1, frailty.cov = ct, exact.deriv = TRUE, MAX.ITER = 1))
-    stopifnot(is.null(f_cr_ct$H), all(is.finite(f_cr_ct$beta$Estimate)))
-  }
-
   df_ipcw <- data.frame(
     time = c(rep(0.2, 15), round(seq(0.4, 4.0, length.out = 65), 1)),
     status = c(rep(0L, 15), sample(0:2, 65, replace = TRUE, prob = c(0.4, 0.3, 0.3))),
@@ -561,38 +606,6 @@ invisible(capture.output({
     inits = list(beta = c(0, 0), theta = diag(1e-12, 2), v = matrix(0, 20, 2)),
     order = 1, frailty.cov = "independent", exact.deriv = TRUE, MAX.ITER = 15))
   stopifnot(f_bnd$theta$Estimate[1] >= 1e-10 - 1e-15, f_bnd$theta$Estimate[3] >= 1e-10 - 1e-15)
-}))
-
-# --- Block 3: JM q>2000, AFT Q>2000 + n_pairs>2M, VS q>2000, ABI/varnonneg ---
-set.seed(5003)
-q_jm <- 2001L
-id_jm <- rep(seq_len(q_jm), each = 2L)
-v_jm <- rnorm(q_jm, 0, 0.4)
-df_jml <- data.frame(y = 1 + 0.5 * rnorm(2L * q_jm) + v_jm[id_jm] + rnorm(2L * q_jm, 0, 0.5),
-                     x = rnorm(2L * q_jm), id = id_jm)
-df_jms <- data.frame(id = seq_len(q_jm),
-                     t1 = rexp(q_jm, 0.5), d1 = rbinom(q_jm, 1L, 0.7),
-                     t2 = rexp(q_jm, 0.5), d2 = rbinom(q_jm, 1L, 0.7),
-                     xs = rnorm(q_jm))
-j1 <- jointmodeling(RespDist = "gaussian", LinPred = y ~ x + (1 | id), RandDist = "gaussian")
-j2 <- jointmodeling(RespDist = "FM", LinPred = Surv(t1, d1) ~ xs + (1 | id))
-j3 <- jointmodeling(RespDist = "FM", LinPred = Surv(t2, d2) ~ xs + (1 | id))
-invisible(capture.output({
-  r_jm2 <- suppressWarnings(jmfit(list(j1, j2), list(df_jml, df_jms), Maxiter = 2, exact.deriv = TRUE))
-  r_jm3 <- suppressWarnings(jmfit(list(j1, j2, j3), list(df_jml, df_jms), Maxiter = 2, exact.deriv = TRUE))
-  r_jmfm <- suppressWarnings(jmfit(j2, df_jms, jm2 = j3, data2 = df_jms, Maxiter = 2, exact.deriv = TRUE))
-  stopifnot(all(is.finite(r_jm2$F.Est)), all(is.finite(r_jm3$F.Est)), all(is.finite(r_jmfm$F.Est)))
-
-  df_aft <- data.frame(y = exp(1 + 0.4 * df_g$x1 + rnorm(N_g, 0, 0.4)),
-                       d = rbinom(N_g, 1L, 0.8), x1 = df_g$x1,
-                       g1 = factor(rep(seq_len(1001L), length.out = N_g)),
-                       g2 = factor(((seq_len(N_g) * 7L) %% 1001L) + 1L),
-                       id = df_g$id)
-  df_aft$d[1:2] <- 1L
-  fa1_m0 <- mlmfit(jointmodeling(RespDist = "AFT", LinPred = Surv(y, d) ~ x1 + (1 | id), RandDist = "gaussian"), data = df_aft, mord = 0, Maxiter = 50)
-  fa1_m1 <- mlmfit(jointmodeling(RespDist = "AFT", LinPred = Surv(y, d) ~ x1 + (1 | id), RandDist = "gaussian"), data = df_aft, mord = 1, Maxiter = 50)
-  fa2_m1 <- mlmfit(jointmodeling(RespDist = "AFT", LinPred = Surv(y, d) ~ x1 + (1 | g1) + (1 | g2), RandDist = "gaussian"), data = df_aft, mord = 1, Maxiter = 50)
-  stopifnot(all(is.finite(fa1_m0$F.Est[, 1L])), all(is.finite(fa1_m1$F.Est[, 1L])), all(is.finite(fa2_m1$F.Est[, 1L])))
 
   nn_np <- 120L; q1_np <- 100L; q2_np <- 100L
   Z1_np <- Matrix::Matrix(rnorm(nn_np * q1_np, 0, 0.05), nrow = nn_np, ncol = q1_np, sparse = TRUE)
@@ -601,14 +614,12 @@ invisible(capture.output({
                 c(rep(1, 100), rep(0, 20)), c(0, 0), rep(0, q1_np + q2_np), c(10L, 1L), PACKAGE = "frailtynew3")
   stopifnot(all(is.finite(r_np[[1L]])))
 
-  X_vs <- matrix(rnorm(N_g * 3L), ncol = 3L, dimnames = list(NULL, paste0("x", 1:3)))
-  df_vs <- data.frame(time = df_g$t1, status = df_g$status, X_vs, id = df_g$id)
-  f_vs <- frailty.vs(Surv(time, status) ~ x1 + x2 + x3 + (1 | id), data = df_vs, model = "lognorm",
-                     penalty = "LASSO", tun1 = c(0.05, 0.1), B = c(0.3, 0, 0),
-                     v = list(rep(0, n_cl)), alpha = 0.2, varfixed = TRUE)
-  stopifnot(all(is.finite(f_vs$beta)), abs(f_vs$alpha[1L] - 0.2) < 1e-12)
-
-  df_sm <- df_g[1:60, ]; df_sm$id <- droplevels(df_sm$id)
+  id_sm <- factor(rep(seq_len(30L), each = 2L))
+  t0_sm <- runif(60L, 0, 0.25)
+  x1_sm <- rnorm(60L)
+  t1_sm <- t0_sm + rexp(60L, exp(0.35 * x1_sm))
+  c_sm <- t0_sm + rexp(60L, 0.25)
+  df_sm <- data.frame(t0 = t0_sm, t1 = pmin(t1_sm, c_sm), status = as.integer(t1_sm <= c_sm), x1 = x1_sm, id = id_sm)
   fn_vnf <- suppressWarnings(frailtyHL(Surv(t0, t1, status) ~ x1 + (1 | id), data = df_sm,
                                        RandDist = "Normal", varinit = 0, varnonneg = FALSE, Maxiter = 15))
   stopifnot(all(is.finite(fn_vnf$RandCoef[, 1L])))

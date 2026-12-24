@@ -302,4 +302,4 @@ sm_vs2 <- summary(vs_ln2)
 invisible(capture.output(print(sm_vs2)))
 stopifnot(inherits(sm_vs2, "summary.frailty.vs"))
 
-cat("FRAILTYHLNEW MODEL-FAMILY TESTS PASS\n")
+cat("MODEL-FAMILY TESTS PASS\n")

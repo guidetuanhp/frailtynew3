@@ -1,5 +1,8 @@
 \name{hlike.frailty}
 \alias{hlike.frailty}
+\alias{print.hlike}
+\alias{summary.hlike}
+\alias{print.summary.hlike}
 \title{Competing Risk Frailty Models using H-Likelihood}
 \description{
 Performs hierarchical-likelihood estimation for univariate frailty models,
@@ -11,6 +14,12 @@ hlike.frailty(formula, data, inits, order = 1, frailty.cov = "none",
   subHazard = FALSE, failcode = 1, alpha = 0.05, MAX.ITER = 100, TOL = 1e-06,
   ipcw.left = FALSE,
   exact.deriv = getOption("frailtyHL.exact.deriv", FALSE))
+
+\method{print}{hlike}(x, digits = 4L, ...)
+
+\method{summary}{hlike}(object, ...)
+
+\method{print}{summary.hlike}(x, digits = 4L, ...)
 }
 \arguments{
   \item{formula}{Formula whose left-hand side is a \code{CmpRsk} object and right-hand
@@ -37,13 +46,15 @@ type \code{2} without manual status recoding and labels the output \code{Type} a
 \eqn{\hat{G}(t)} as in Ha, Jeong and Lee (2017) Eq. (6.41). If \code{TRUE}, uses
 left-continuous \eqn{\hat{G}(t-)} for exact tie parity with \code{cmprsk::crr}.}
   \item{exact.deriv}{Logical; defaults to \code{getOption("frailtyHL.exact.deriv", FALSE)}.
-When \code{FALSE}, preserves \code{v2.3}/\code{v2.4.0} and Ha, Jeong and Lee (2017)
-Appendix 6.7.2 point estimates (fixed-\eqn{\beta} dispersion score and fixed-\eqn{A_j}
-\code{order = 2} path). When \code{TRUE}, enables exact implicit
-\eqn{\partial\hat{\beta}/\partial\theta} (\code{ISS-M22-003}) and
-\eqn{\partial A_j/\partial\theta} (\code{ISS-M22-005}) dispersion derivatives.
-Defaults to \code{FALSE} for backward compatibility with \code{v2.3}--\code{v2.5.0}
-monograph estimates.}
+When \code{FALSE}, preserves Ha, Jeong and Lee (2017) Appendix 6.7.2 fixed-\eqn{\beta}
+dispersion score and fixed-\eqn{A_j} \code{order = 2} updates for backward compatibility
+with published monograph estimates. When \code{TRUE}, enables exact implicit
+\eqn{\partial\hat{\beta}/\partial\theta} and \eqn{\partial A_j/\partial\theta}
+dispersion derivatives.}
+  \item{x}{An object of class \code{"hlike"} or \code{"summary.hlike"}.}
+  \item{object}{An object of class \code{"hlike"}.}
+  \item{digits}{Number of decimal digits used when printing estimates (default \code{4L}).}
+  \item{...}{Further arguments passed to or from other methods.}
 }
 \value{
 An object of class \code{"hlike"} containing:
@@ -53,20 +64,32 @@ z-statistics and p-values are not returned.}
 \item{theta}{Data frame with columns \code{Var.Comp} and \code{Estimate} giving
 estimated frailty variance-covariance components (standard errors for \code{theta}
 are not computed).}
-\item{v}{Matrix of predicted cluster-level random effects.}
-\item{theta.pvalue}{Likelihood-ratio test p-value against the no-frailty model.}
+\item{v}{Observation-level numeric matrix (\eqn{N \times m_s}) of predicted random
+effects expanded to observations with cluster labels as row names.}
+\item{theta.pvalue}{Likelihood-ratio test p-value against the no-frailty model when
+\code{frailty.cov = "none"}; \code{NULL} for multivariate frailty structures.}
 \item{lambda.0}{List of estimated baseline hazard increments per event type.}
 \item{time}{List of distinct observed event times per event type.}
 \item{h1, hp, Ahp}{Hierarchical and adjusted profile log-likelihood values.}
-\item{s_bv}{Second-order Laplace marginal log-likelihood approximation for \code{order = 2}; \code{0} otherwise.}
-\item{Fh}{Second-order Laplace correction term \eqn{F(h)} (with \eqn{F(h)/24} subtracted in \code{s_bv} for \code{order = 2}).}
+\item{s_bv}{Second-order Laplace marginal log-likelihood approximation (\code{Ahp - Fh / 24});
+when \code{order != 2}, \code{Fh} is \code{0} so \code{s_bv} equals \code{Ahp}.}
+\item{Fh}{Second-order Laplace correction term \eqn{F(h)} (\code{0} when \code{order != 2}; \eqn{F(h)/24} is subtracted in \code{s_bv}).}
 \item{loglik.noFrailty}{Log-likelihood of the corresponding model without frailty.}
 \item{rAIC, cAIC}{Restricted and conditional AIC model-selection criteria.}
-\item{rAIC.sbv}{Second-order restricted AIC \code{-2 * s_bv + 2 * s}.}
+\item{rAIC.sbv}{Second-order restricted AIC \code{-2 * s_bv + 2 * s} (equals \code{rAIC} when \code{order != 2}).}
 \item{H, H0}{Full and unpenalized Hessian matrices at the final state.}
 \item{converge}{Integer convergence indicator (\code{1} if converged, \code{0} otherwise).}
 \item{iterations}{Number of outer iterations executed.}
 \item{call}{Matched function call.}
+
+\code{summary.hlike} returns an object of class \code{"summary.hlike"} containing
+\code{call}, \code{beta}, \code{theta}, \code{theta.pvalue}, \code{likelihood}
+(\code{h1}, \code{hp}, \code{Ahp}, \code{s_bv}), \code{aic} (\code{cAIC},
+\code{rAIC}, \code{rAIC.sbv}), \code{converge}, \code{iterations},
+\code{n_obs}, \code{n_frailty_cols}, and summary statistics for \code{v}
+(\code{v_summary}).
+\code{print.hlike} and \code{print.summary.hlike} print concise summaries and
+return \code{x} invisibly.
 }
 \references{
 Christian, N. J., Ha, I. D. and Jeong, J. H. (2016). Hierarchical likelihood inference

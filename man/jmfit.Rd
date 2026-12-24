@@ -31,12 +31,10 @@ the longitudinal and survival datasets used in \code{jm}.}
   \item{data2}{Optional data frame corresponding to \code{jm2}.}
   \item{Maxiter}{Maximum number of iterations (default \code{200}).}
   \item{exact.deriv}{Logical; defaults to \code{getOption("frailtyHL.exact.deriv", FALSE)}.
-When \code{FALSE}, preserves \code{v2.3}/\code{v2.4.0} and Ha, Jeong and Lee (2017)
-Section 9.2.1 fixed-\eqn{\tau} PREML dispersion updates; when \code{TRUE}, evaluates
-exact implicit PREML profile derivatives (\eqn{dW_{\mathrm{surv}}^*/d\gamma_k} and
-\eqn{d\hat{\tau}/d\psi}; \code{ISS-M2.4-001}, \code{ISS-M2.4-002}). Defaults to
-\code{FALSE} for backward compatibility with \code{v2.3}--\code{v2.5.0}
-monograph estimates.}
+When \code{FALSE}, preserves Ha, Jeong and Lee (2017) Section 9.2.1 fixed-\eqn{\tau}
+PREML dispersion updates for backward compatibility with published monograph estimates;
+when \code{TRUE}, evaluates exact implicit PREML profile derivatives
+(\eqn{dW_{\mathrm{surv}}^*/d\gamma_k} and \eqn{d\hat{\tau}/d\psi}).}
   \item{x}{An object of class \code{"jmfit"} or \code{"summary.jmfit"}.}
   \item{object}{An object of class \code{"jmfit"}.}
   \item{digits}{Number of decimal digits used when printing estimates (default \code{5}).}
@@ -44,18 +42,17 @@ monograph estimates.}
 }
 \details{
 Survival submodels inside \code{jmfit()} require \code{RespDist = "FM"} and
-\code{Link = "log"}; passing \code{RespDist = "AFT"} raises an error
-(\code{ISS-M2.4-006}).
+\code{Link = "log"}; passing \code{RespDist = "AFT"} raises an error.
 
 When \code{jm2} is supplied (\code{jmfit_FM}), the two survival submodels share a
 rank-1 scaled random effect \eqn{(v_i, \rho v_i)} with variance \eqn{\alpha > 0}
 and association \eqn{\rho \in \mathbb{R}}. Swapping \code{(jm1, jm2)} maps
 \eqn{(\alpha, \rho) \mapsto (\rho^2\alpha, 1/\rho)} when both components have
-positive variance, and becomes asymmetric at the boundary \eqn{\alpha_1 = 0 < \alpha_2}
-(\code{ISS-M2.4-004}). \code{jmfit_FM} requires equal row counts
-\code{nrow(data) == nrow(data2)} and matching single cluster IDs (\code{ISS-M2.4-012}).
+positive variance, and becomes asymmetric at the boundary \eqn{\alpha_1 = 0 < \alpha_2}.
+Bivariate survival frailty fits require equal row counts
+\code{nrow(data) == nrow(data2)} and matching single cluster IDs.
 See \code{system.file("ERRATA.md", package = "frailtynew3")} for Chapter 9 and
-Ha and Lee (2021) errata (\code{ISS-M2.4-010}, \code{ERR-JM-001..005}).
+Ha and Lee (2021) errata.
 }
 \value{
 An object of class \code{"jmfit"} (a named list) containing:
@@ -70,6 +67,14 @@ An object of class \code{"jmfit"} (a named list) containing:
 \item{model}{Character string describing the joint model family.}
 \item{formulas}{Named list of submodel formulas.}
 \item{submodel_p}{Named integer vector giving the number of fixed effects in each submodel.}
+
+\code{summary.jmfit} returns an object of class \code{"summary.jmfit"}
+containing the model label, submodel formulas, convergence metadata, per-submodel
+fixed-effect tables (\code{submodels}), dispersion/association estimates
+(\code{D.Est}), likelihoods and AICs (when available), and summary statistics
+for the random effects (\code{v_summary}).
+\code{print.jmfit} and \code{print.summary.jmfit} print concise summaries and
+return \code{x} invisibly.
 }
 \references{
 Ha, I. D., Noh, M. and Lee, Y. (2017). H-likelihood approach for joint modelling of

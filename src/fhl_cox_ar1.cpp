@@ -50,7 +50,7 @@ struct Ar1Prec {
         n = n_in;
         SEXP z1_s = z_input;
         if (TYPEOF(z_input) == VECSXP && !Rf_isS4(z_input)) {
-            if (Rf_length(z_input) < 1) Rf_error("AR(1) Z list must contain at least one element");
+            if (Rf_length(z_input) < 1) fhl::throw_error("AR(1) Z list must contain at least one element");
             z1_s = VECTOR_ELT(z_input, 0);
         }
 
@@ -61,11 +61,11 @@ struct Ar1Prec {
         SEXP s_seq = Rf_getAttrib(z1_s, Rf_install("fhl_ar1_seq"));
         if (!Rf_isNull(s_seq)) {
             if (TYPEOF(s_seq) != INTSXP || Rf_length(s_seq) != n) {
-                Rf_error("Invalid AR(1) sequence attribute length");
+                fhl::throw_error("Invalid AR(1) sequence attribute length");
             }
             const int *sp = INTEGER(s_seq);
             for (int r = 0; r < n; ++r) {
-                if (sp[r] == NA_INTEGER) Rf_error("Missing value in AR(1) ordering sequence");
+                if (sp[r] == NA_INTEGER) fhl::throw_error("Missing value in AR(1) ordering sequence");
                 seq_arr[static_cast<std::size_t>(r)] = sp[r];
             }
         }
@@ -74,40 +74,40 @@ struct Ar1Prec {
         SEXP s_grp = Rf_getAttrib(z1_s, Rf_install("fhl_group"));
         if (TYPEOF(z1_s) == INTSXP && !Rf_isMatrix(z1_s)) {
             qq = Rf_length(z1_s);
-            if (qq <= 0) Rf_error("AR(1) cluster sizes must be non-empty");
+            if (qq <= 0) fhl::throw_error("AR(1) cluster sizes must be non-empty");
             const int *src = INTEGER(z1_s);
             int off = 0;
             for (int c = 0; c < qq; ++c) {
                 const int qi = src[c];
-                if (qi == NA_INTEGER || qi < 0 || qi > n - off) Rf_error("Invalid AR(1) cluster sizes");
+                if (qi == NA_INTEGER || qi < 0 || qi > n - off) fhl::throw_error("Invalid AR(1) cluster sizes");
                 for (int k = 0; k < qi; ++k) cluster_id[static_cast<std::size_t>(off + k)] = c;
                 off += qi;
             }
-            if (off != n) Rf_error("AR(1) cluster sizes do not sum to n");
+            if (off != n) fhl::throw_error("AR(1) cluster sizes do not sum to n");
         } else if (!Rf_isNull(s_grp)) {
             if (TYPEOF(s_grp) != INTSXP || Rf_length(s_grp) != n) {
-                Rf_error("Invalid fhl_group in AR(1) design");
+                fhl::throw_error("Invalid fhl_group in AR(1) design");
             }
             SEXP s_dim = Rf_getAttrib(z1_s, R_DimSymbol);
             if (TYPEOF(s_dim) != INTSXP || Rf_length(s_dim) != 2) {
-                Rf_error("Invalid fhl_group placeholder dimension in AR(1) design");
+                fhl::throw_error("Invalid fhl_group placeholder dimension in AR(1) design");
             }
             qq = INTEGER(s_dim)[1];
-            if (qq == NA_INTEGER || qq <= 0) Rf_error("Invalid fhl_group column count in AR(1) design");
+            if (qq == NA_INTEGER || qq <= 0) fhl::throw_error("Invalid fhl_group column count in AR(1) design");
             const int *grp = INTEGER(s_grp);
             for (int r = 0; r < n; ++r) {
                 const int g = grp[r];
-                if (g == NA_INTEGER || g < 1 || g > qq) Rf_error("Invalid cluster index in AR(1) design");
+                if (g == NA_INTEGER || g < 1 || g > qq) fhl::throw_error("Invalid cluster index in AR(1) design");
                 cluster_id[static_cast<std::size_t>(r)] = g - 1;
             }
         } else if (Rf_isS4(z1_s) && Rf_inherits(z1_s, "dgCMatrix")) {
             SEXP s_dim = R_do_slot(z1_s, Rf_install("Dim"));
             if (TYPEOF(s_dim) != INTSXP || Rf_length(s_dim) != 2) {
-                Rf_error("Invalid dgCMatrix Dim slot in AR(1) Z");
+                fhl::throw_error("Invalid dgCMatrix Dim slot in AR(1) Z");
             }
             const int nr = INTEGER(s_dim)[0], nc = INTEGER(s_dim)[1];
             if (nr == NA_INTEGER || nc == NA_INTEGER || nr != n || nc <= 0) {
-                Rf_error("AR(1) Z matrix dimension (%d x %d) is invalid for n = %d", nr, nc, n);
+                fhl::throw_error("AR(1) Z matrix dimension (%d x %d) is invalid for n = %d", nr, nc, n);
             }
             qq = nc;
             SEXP s_p = R_do_slot(z1_s, Rf_install("p"));
@@ -116,18 +116,18 @@ struct Ar1Prec {
             if (TYPEOF(s_p) != INTSXP || qq > INT_MAX - 1 ||
                 static_cast<R_xlen_t>(Rf_xlength(s_p)) != static_cast<R_xlen_t>(qq) + 1 ||
                 TYPEOF(s_i) != INTSXP || TYPEOF(s_x) != REALSXP) {
-                Rf_error("Invalid dgCMatrix slot types or lengths in AR(1) Z");
+                fhl::throw_error("Invalid dgCMatrix slot types or lengths in AR(1) Z");
             }
             const int *pp = INTEGER(s_p);
-            if (pp[0] != 0) Rf_error("Invalid dgCMatrix p[0] != 0 in AR(1) Z");
+            if (pp[0] != 0) fhl::throw_error("Invalid dgCMatrix p[0] != 0 in AR(1) Z");
             for (int c = 0; c < qq; ++c) {
                 if (pp[c] == NA_INTEGER || pp[c + 1] == NA_INTEGER || pp[c + 1] < pp[c] || pp[c] < 0) {
-                    Rf_error("Invalid dgCMatrix column pointer monotonicity in AR(1) Z");
+                    fhl::throw_error("Invalid dgCMatrix column pointer monotonicity in AR(1) Z");
                 }
             }
             const int nnz = pp[qq];
             if (Rf_length(s_i) < nnz || Rf_length(s_x) < nnz) {
-                Rf_error("Truncated dgCMatrix @i or @x slot in AR(1) Z");
+                fhl::throw_error("Truncated dgCMatrix @i or @x slot in AR(1) Z");
             }
             const int *pi = INTEGER(s_i);
             const double *px = REAL(s_x);
@@ -135,38 +135,38 @@ struct Ar1Prec {
                 for (int t = pp[c]; t < pp[c + 1]; ++t) {
                     const int row = pi[t];
                     if (row == NA_INTEGER || row < 0 || row >= n) {
-                        Rf_error("dgCMatrix row index %d out of range [0, %d) in AR(1) Z", row, n);
+                        fhl::throw_error("dgCMatrix row index %d out of range [0, %d) in AR(1) Z", row, n);
                     }
                     const double xv = px[t];
-                    if (!R_FINITE(xv)) Rf_error("Non-finite entry in AR(1) Z matrix");
+                    if (!R_FINITE(xv)) fhl::throw_error("Non-finite entry in AR(1) Z matrix");
                     if (xv == 0.0) continue;
                     if (std::abs(xv - 1.0) > 1e-12) {
-                        Rf_error("AR(1) frailty currently supports only random-intercept terms '(1 | cluster)'");
+                        fhl::throw_error("AR(1) frailty currently supports only random-intercept terms '(1 | cluster)'");
                     }
                     if (cluster_id[static_cast<std::size_t>(row)] != -1) {
-                        Rf_error("AR(1) frailty requires each observation to belong to exactly one cluster");
+                        fhl::throw_error("AR(1) frailty requires each observation to belong to exactly one cluster");
                     }
                     cluster_id[static_cast<std::size_t>(row)] = c;
                 }
             }
         } else {
             if (!Rf_isMatrix(z1_s) || TYPEOF(z1_s) != REALSXP) {
-                Rf_error("AR(1) Z must be a numeric matrix, dgCMatrix, or cluster size vector");
+                fhl::throw_error("AR(1) Z must be a numeric matrix, dgCMatrix, or cluster size vector");
             }
-            if (Rf_nrows(z1_s) != n) Rf_error("AR(1) Z matrix row count does not match n");
+            if (Rf_nrows(z1_s) != n) fhl::throw_error("AR(1) Z matrix row count does not match n");
             qq = Rf_ncols(z1_s);
-            if (qq <= 0) Rf_error("AR(1) Z matrix must have a positive number of columns");
+            if (qq <= 0) fhl::throw_error("AR(1) Z matrix must have a positive number of columns");
             const double *z1_p = REAL(z1_s);
             for (int c = 0; c < qq; ++c) {
                 for (int r = 0; r < n; ++r) {
                     const double xv = z1_p[static_cast<std::size_t>(r) + static_cast<std::size_t>(n) * static_cast<std::size_t>(c)];
-                    if (!R_FINITE(xv)) Rf_error("Non-finite entry in AR(1) Z matrix");
+                    if (!R_FINITE(xv)) fhl::throw_error("Non-finite entry in AR(1) Z matrix");
                     if (xv == 0.0) continue;
                     if (std::abs(xv - 1.0) > 1e-12) {
-                        Rf_error("AR(1) frailty currently supports only random-intercept terms '(1 | cluster)'");
+                        fhl::throw_error("AR(1) frailty currently supports only random-intercept terms '(1 | cluster)'");
                     }
                     if (cluster_id[static_cast<std::size_t>(r)] != -1) {
-                        Rf_error("AR(1) frailty requires each observation to belong to exactly one cluster");
+                        fhl::throw_error("AR(1) frailty requires each observation to belong to exactly one cluster");
                     }
                     cluster_id[static_cast<std::size_t>(r)] = c;
                 }
@@ -175,7 +175,7 @@ struct Ar1Prec {
 
         for (int r = 0; r < n; ++r) {
             if (cluster_id[static_cast<std::size_t>(r)] < 0 || cluster_id[static_cast<std::size_t>(r)] >= qq) {
-                Rf_error("AR(1) frailty requires every observation to belong to a valid cluster");
+                fhl::throw_error("AR(1) frailty requires every observation to belong to a valid cluster");
             }
         }
 
@@ -231,7 +231,7 @@ struct Ar1Prec {
         cl_ptr.push_back(n);
         n_edges = static_cast<int>(edge_u.size());
         if (n_edges == 0) {
-            Rf_error("AR(1) correlation requires repeated observations within at least one cluster");
+            fhl::throw_error("AR(1) correlation requires repeated observations within at least one cluster");
         }
 
         // Build event buckets for O(n + m) sweep
@@ -298,7 +298,7 @@ struct Ar1Prec {
         }
     }
 
-    void solve_P(const double *r_in, double *z_out, int nth = 1) const noexcept {
+    void solve_P(const double *r_in, double *z_out, int nth = 1) const {
         if (max_cl_size <= 64) {
             FHL_OMP_FOR(num_threads(nth) schedule(static) if (nth > 1 && q_active >= 256))
             for (int c = 0; c < q_active; ++c) {
@@ -746,7 +746,7 @@ void ar1_eval_F_dord2(
             if (need_df) ws.d2_df_blk[static_cast<std::size_t>(blk)] = df_loc.to_double();
         }
     }
-    if (fail_flag) Rf_error("Singular cluster matrix in AR1frailtyHL (dord=2)");
+    if (fail_flag) fhl::throw_error("Singular cluster matrix in AR1frailtyHL (dord=2)");
 
     fhl::DoubleDouble F_tot{}, dF_tot{};
     for (int blk = 0; blk < n_blk; ++blk) {
@@ -1333,10 +1333,16 @@ void ar1_step_core(
         } else {
             std::fill_n(ws.muh.data(), n, 0.0);
         }
-        for (int r = 0; r < n; ++r) ws.Wi[static_cast<std::size_t>(r)] = std::exp(ws.muh[static_cast<std::size_t>(r)]);
+        for (int r = 0; r < n; ++r) {
+            const double wi = std::exp(ws.muh[static_cast<std::size_t>(r)]);
+            if (!std::isfinite(wi)) fhl::throw_error("Overflow in AR1frailtyHL (exp(eta))");
+            ws.Wi[static_cast<std::size_t>(r)] = wi;
+        }
         fhl::risk_backward(ws.risk, ws.Wi.data(), ws.denom.data(), ws.risk_ws);
         for (int k = 0; k < m; ++k) {
-            const double c0 = di[k] / ws.denom[static_cast<std::size_t>(k)];
+            const double den = ws.denom[static_cast<std::size_t>(k)];
+            if (!std::isfinite(den) || den <= 0.0) fhl::throw_error("Degenerate risk denominator in AR1frailtyHL");
+            const double c0 = di[k] / den;
             ws.cla0[static_cast<std::size_t>(k)] = c0;
             ws.As[static_cast<std::size_t>(k)] = (c0 * c0) / di[k];
         }
@@ -1349,21 +1355,21 @@ void ar1_step_core(
                 fhl::gram0(xzv, true, ws.risk, ws.Wi.data(), clam0_out, ws.As.data(), ws.H0.data(), ws.gram_ws);
                 Eigen::MatrixXd H0_bb = Eigen::Map<const Eigen::MatrixXd>(ws.H0.data(), r_tot, r_tot).topLeftCorner(p, p);
                 Eigen::MatrixXd H0_bb_inv(p, p);
-                if (!ws.solver.solve_inv(H0_bb.data(), H0_bb_inv.data(), p)) Rf_error("Singular matrix in AR1frailtyHL (Cox limit H0_bb)");
+                if (!ws.solver.solve_inv(H0_bb.data(), H0_bb_inv.data(), p)) fhl::throw_error("Singular matrix in AR1frailtyHL (Cox limit H0_bb)");
                 if (Hinv_out) Eigen::Map<Eigen::MatrixXd>(Hinv_out, r_tot, r_tot).topLeftCorner(p, p) = H0_bb_inv;
                 Eigen::VectorXd step_b = H0_bb_inv * Eigen::Map<const Eigen::VectorXd>(dft, p);
                 for (int r = 0; r < p; ++r) {
                     beta_h[r] = beta_h0[r] + step_b[r];
-                    se_beta_h[r] = std::sqrt(H0_bb_inv(r, r));
+                    se_beta_h[r] = std::sqrt(std::max(0.0, H0_bb_inv(r, r)));
                 }
             } else {
                 fhl::build_x_blocks(xzv, ws.risk, ws.Wi.data(), clam0_out, ws.As.data(), ws.H0_bb.data(), ws.H0_bz.data(), ws.gram_ws);
-                if (!ws.solver.solve_inv(ws.H0_bb.data(), ws.S_inv.data(), p)) Rf_error("Singular matrix in AR1frailtyHL (Cox limit H0_bb)");
+                if (!ws.solver.solve_inv(ws.H0_bb.data(), ws.S_inv.data(), p)) fhl::throw_error("Singular matrix in AR1frailtyHL (Cox limit H0_bb)");
                 if (Hinv_out) Eigen::Map<Eigen::MatrixXd>(Hinv_out, r_tot, r_tot).topLeftCorner(p, p) = Eigen::Map<const Eigen::MatrixXd>(ws.S_inv.data(), p, p);
                 Eigen::VectorXd step_b = Eigen::Map<const Eigen::MatrixXd>(ws.S_inv.data(), p, p) * Eigen::Map<const Eigen::VectorXd>(dft, p);
                 for (int r = 0; r < p; ++r) {
                     beta_h[r] = beta_h0[r] + step_b[r];
-                    se_beta_h[r] = std::sqrt(ws.S_inv[static_cast<std::size_t>(r) + static_cast<std::size_t>(r) * static_cast<std::size_t>(p)]);
+                    se_beta_h[r] = std::sqrt(std::max(0.0, ws.S_inv[static_cast<std::size_t>(r) + static_cast<std::size_t>(r) * static_cast<std::size_t>(p)]));
                 }
             }
         }
@@ -1386,12 +1392,16 @@ void ar1_step_core(
     }
     for (int r = 0; r < n; ++r) {
         ws.muh[static_cast<std::size_t>(r)] += v_h0[r];
-        ws.Wi[static_cast<std::size_t>(r)] = std::exp(ws.muh[static_cast<std::size_t>(r)]);
+        const double wi = std::exp(ws.muh[static_cast<std::size_t>(r)]);
+        if (!std::isfinite(wi)) fhl::throw_error("Overflow in AR1frailtyHL (exp(eta))");
+        ws.Wi[static_cast<std::size_t>(r)] = wi;
     }
 
     fhl::risk_backward(ws.risk, ws.Wi.data(), ws.denom.data(), ws.risk_ws);
     for (int k = 0; k < m; ++k) {
-        const double c0 = di[k] / ws.denom[static_cast<std::size_t>(k)];
+        const double den = ws.denom[static_cast<std::size_t>(k)];
+        if (!std::isfinite(den) || den <= 0.0) fhl::throw_error("Degenerate risk denominator in AR1frailtyHL");
+        const double c0 = di[k] / den;
         ws.cla0[static_cast<std::size_t>(k)] = c0;
         ws.As[static_cast<std::size_t>(k)] = (c0 * c0) / di[k];
     }
@@ -1422,7 +1432,7 @@ void ar1_step_core(
                     }
                 }
                 prec.add_scaled_prec(ws.zmatz_u.data(), n, 0, 1.0);
-                if (!ws.solver.solve_inv(ws.zmatz_u.data(), ws.dinv.data(), n)) Rf_error("Singular matrix in AR1frailtyHL (zmatz_u)");
+                if (!ws.solver.solve_inv(ws.zmatz_u.data(), ws.dinv.data(), n)) fhl::throw_error("Singular matrix in AR1frailtyHL (zmatz_u)");
                 for (std::size_t idx = 0; idx < nn_len; ++idx) ws.dinv[idx] *= alpha_h0;
             } else {
                 for (int c = 0; c < n; ++c) {
@@ -1430,7 +1440,7 @@ void ar1_step_core(
                                 n, ws.zmatz_u.data() + static_cast<std::size_t>(c) * static_cast<std::size_t>(n));
                 }
                 prec.add_scaled_prec(ws.zmatz_u.data(), n, 0, ial);
-                if (!ws.solver.solve_inv(ws.zmatz_u.data(), ws.dinv.data(), n)) Rf_error("Singular matrix in AR1frailtyHL (zmatz_u)");
+                if (!ws.solver.solve_inv(ws.zmatz_u.data(), ws.dinv.data(), n)) fhl::throw_error("Singular matrix in AR1frailtyHL (zmatz_u)");
             }
 
             std::vector<const double *> dw_p(static_cast<std::size_t>(p)), db_p(static_cast<std::size_t>(p)), da_p(static_cast<std::size_t>(p));
@@ -1473,7 +1483,7 @@ void ar1_step_core(
                 for (int r = 0; r < n; ++r) sc_H22(r, c) = alpha_h0 * ws.H0[static_cast<std::size_t>(p + r) + static_cast<std::size_t>(r_tot) * static_cast<std::size_t>(p + c)];
             }
             prec.add_scaled_prec(sc_H22.data(), n, 0, 1.0);
-            if (!ws.solver.solve_inv(sc_H22.data(), sc_H22_inv.data(), n)) Rf_error("Singular matrix in AR1frailtyHL (scaled H)");
+            if (!ws.solver.solve_inv(sc_H22.data(), sc_H22_inv.data(), n)) fhl::throw_error("Singular matrix in AR1frailtyHL (scaled H)");
             std::copy_n(sc_H22_inv.data(), nn_len, ws.H22_oa.data());
 
             if (p > 0) {
@@ -1483,7 +1493,7 @@ void ar1_step_core(
                 B_sc = H0_m.bottomLeftCorner(n, p);
                 WB_sc.noalias() = sc_H22_inv * B_sc;
                 S_bb.noalias() -= alpha_h0 * (B_sc.transpose() * WB_sc);
-                if (!ws.solver.solve_inv(S_bb.data(), S_inv.data(), p)) Rf_error("Singular matrix in AR1frailtyHL (scaled H)");
+                if (!ws.solver.solve_inv(S_bb.data(), S_inv.data(), p)) fhl::throw_error("Singular matrix in AR1frailtyHL (scaled H)");
 
                 Eigen::VectorXd vtmp = sc_H22_inv * Eigen::Map<const Eigen::VectorXd>(ws.alpha_dft_z.data(), n);
                 Eigen::VectorXd sb = S_inv * (Eigen::Map<const Eigen::VectorXd>(dft, p) - B_sc.transpose() * vtmp);
@@ -1507,7 +1517,7 @@ void ar1_step_core(
             const bool inv_ok = (p > 0)
                 ? ws.solver.lognormal_inverse(ws.H.data(), p, n, nullptr, ws.Hinv.data(), ws.H22.data())
                 : ws.solver.solve_inv(ws.H.data(), ws.Hinv.data(), r_tot);
-            if (!inv_ok) Rf_error("Singular matrix in AR1frailtyHL (H)");
+            if (!inv_ok) fhl::throw_error("Singular matrix in AR1frailtyHL (H)");
             if (p == 0) std::copy_n(ws.Hinv.data(), nn_len, ws.H22.data());
             Eigen::Map<Eigen::VectorXd>(ws.step_all.data(), r_tot).noalias() =
                 Eigen::Map<const Eigen::MatrixXd>(ws.Hinv.data(), r_tot, r_tot) * Eigen::Map<const Eigen::VectorXd>(dft, r_tot);
@@ -1515,7 +1525,7 @@ void ar1_step_core(
 
         for (int r = 0; r < p; ++r) {
             beta_h[r] = beta_h0[r] + ws.step_all[static_cast<std::size_t>(r)];
-            se_beta_h[r] = std::sqrt(ws.Hinv[static_cast<std::size_t>(r) + static_cast<std::size_t>(r_tot) * static_cast<std::size_t>(r)]);
+            se_beta_h[r] = std::sqrt(std::max(0.0, ws.Hinv[static_cast<std::size_t>(r) + static_cast<std::size_t>(r_tot) * static_cast<std::size_t>(r)]));
         }
         for (int r = 0; r < n; ++r) v_h[r] = v_h0[r] + ws.step_all[static_cast<std::size_t>(p + r)];
         if (Hinv_out) std::copy_n(ws.Hinv.data(), rr_len, Hinv_out);
@@ -1547,7 +1557,7 @@ void ar1_step_core(
             if (!varfixed) {
                 const double denom_a = static_cast<double>(n) - gamma0 - nonneg_adj;
                 const double a_old = alpha_h;
-                if (!std::isfinite(viv) || !std::isfinite(denom_a)) Rf_error("Singular dispersion update in AR1frailtyHL");
+                if (!std::isfinite(viv) || !std::isfinite(denom_a)) fhl::throw_error("Singular dispersion update in AR1frailtyHL");
                 if (denom_a <= 0.0) alpha_h = (viv > 0.0) ? std::min(a_old * 2.0, a_old + 5.0) : (0.5 * a_old);
                 else {
                     const double a_raw = viv / denom_a;
@@ -1622,7 +1632,7 @@ void ar1_step_core(
             if (!varfixed) {
                 const double denom_a = static_cast<double>(n) - gamma1 - gamma21 - nonneg_adj;
                 const double a_old = alpha_h;
-                if (!std::isfinite(viv) || !std::isfinite(denom_a)) Rf_error("Singular dispersion update in AR1frailtyHL");
+                if (!std::isfinite(viv) || !std::isfinite(denom_a)) fhl::throw_error("Singular dispersion update in AR1frailtyHL");
                 if (denom_a <= 0.0) alpha_h = (viv > 0.0) ? std::min(a_old * 2.0, a_old + 5.0) : (0.5 * a_old);
                 else {
                     const double a_raw = viv / denom_a;
@@ -1710,7 +1720,7 @@ void ar1_step_core(
             d2f_rho = 3.0 * c1 * rho2 + 2.0 * c2 * rho_0 + c3;
         }
         if (!std::isfinite(df_rho) || !std::isfinite(d2f_rho) || (!varfixed && d2f_rho == 0.0)) {
-            Rf_error("Singular Hessian for rho in AR1frailtyHL");
+            fhl::throw_error("Singular Hessian for rho in AR1frailtyHL");
         }
         double rho_step = 0.0;
         if (varfixed && d2f_rho >= -1e-12) {
@@ -1720,7 +1730,7 @@ void ar1_step_core(
             if (varfixed && std::abs(rho_step) > 0.3) rho_step = (rho_step > 0.0) ? 0.3 : -0.3;
         }
         double rho_next = rho_0 + rho_step;
-        if (!std::isfinite(rho_next)) Rf_error("Non-finite rho update in AR1frailtyHL");
+        if (!std::isfinite(rho_next)) fhl::throw_error("Non-finite rho update in AR1frailtyHL");
         if (std::abs(rho_next) >= 1.0) {
             rho_next = 0.5 * (rho_0 + (rho_next > 0.0 ? 0.99 : -0.99));
             if (rho_capped_out) *rho_capped_out = 1;
@@ -1736,7 +1746,7 @@ void ar1_step_core(
     const double prec_sc = use_scaled ? 1.0 : ial;
     for (int r = 0; r < n; ++r) ws.mu_step[static_cast<std::size_t>(r)] = ws.Wi[static_cast<std::size_t>(r)] * clam0_out[r];
     if (tier == 2 && !prec.factorize_P(ws.mu_step.data(), alpha_sc, prec_sc)) {
-        Rf_error("Singular matrix in AR1frailtyHL (P_sp)");
+        fhl::throw_error("Singular matrix in AR1frailtyHL (P_sp)");
     }
 
     fhl::build_x_blocks(xzv, ws.risk, ws.Wi.data(), clam0_out, ws.As.data(), ws.H0_bb.data(), ws.H0_bz.data(), ws.gram_ws);
@@ -1757,7 +1767,7 @@ void ar1_step_core(
         } else {
             prec.add_scaled_prec(H_buf.data(), n, 0, ial);
         }
-        if (!fhl::SchurSolver::chol_inplace(H_buf)) Rf_error("Singular matrix in AR1frailtyHL (Tier-M chol)");
+        if (!fhl::SchurSolver::chol_inplace(H_buf)) fhl::throw_error("Singular matrix in AR1frailtyHL (Tier-M chol)");
         if (p > 0) {
             Eigen::Map<const Eigen::MatrixXd> Hbz_map(ws.H0_bz.data(), p, n);
             Eigen::Map<Eigen::MatrixXd> Wb_map(ws.Wb.data(), n, p);
@@ -1772,10 +1782,10 @@ void ar1_step_core(
                     S_map(j, i) = avg;
                 }
             }
-            if (!ws.solver.solve_inv(ws.S_bb.data(), ws.S_inv.data(), p)) Rf_error("Singular matrix in AR1frailtyHL (Tier-M S)");
+            if (!ws.solver.solve_inv(ws.S_bb.data(), ws.S_inv.data(), p)) fhl::throw_error("Singular matrix in AR1frailtyHL (Tier-M S)");
         }
         if (!fhl::SchurSolver::invert_lower_chol_inplace(H_buf, n, ws.chol_inv_buf)) {
-            Rf_error("Singular matrix in AR1frailtyHL (Tier-M inv)");
+            fhl::throw_error("Singular matrix in AR1frailtyHL (Tier-M inv)");
         }
         if (mord == 1 && p > 0) {
             std::vector<const double *> dw_m(static_cast<std::size_t>(p)), db_m(static_cast<std::size_t>(p)), da_m(static_cast<std::size_t>(p));
@@ -1827,7 +1837,7 @@ void ar1_step_core(
                 !(mord == 1 && p > 0),
                 ws.S_inv.data(), ws.Wb.data(), ws.step_all.data(), ws.step_all.data() + p,
                 pcg_cfg, nth)) {
-            Rf_error("Singular matrix in AR1frailtyHL (Schur-PCG)");
+            fhl::throw_error("Singular matrix in AR1frailtyHL (Schur-PCG)");
         }
 
         if (mord == 1 && p > 0) {
@@ -1859,7 +1869,7 @@ void ar1_step_core(
                     false, nullptr, nullptr, nullptr,
                     p, dw_m.data(), db_m.data(), da_m.data(), ws.tr_mord_p.data(),
                     false, 25, nth, tr_m)) {
-                Rf_error("Singular matrix in AR1frailtyHL (mord=1 trace)");
+                fhl::throw_error("Singular matrix in AR1frailtyHL (mord=1 trace)");
             }
             for (int k = 0; k < p; ++k) ws.dft1[static_cast<std::size_t>(k)] -= 0.5 * alpha_sc * ws.tr_mord_p[static_cast<std::size_t>(k)];
 
@@ -1879,7 +1889,7 @@ void ar1_step_core(
                 prec.solve_P(r_in, z_out, nth);
             };
             const fhl::PcgResult ruz = fhl::pcg_solve(n, ws.alpha_dft_z.data(), ws.u_z.data(), hzz_mv, hzz_prec, ws.pcg_ws, pcg_cfg, nth, true);
-            if (!ruz.converged) Rf_error("Singular matrix in AR1frailtyHL (mord=1 u_z)");
+            if (!ruz.converged) fhl::throw_error("Singular matrix in AR1frailtyHL (mord=1 u_z)");
             Eigen::Map<const Eigen::MatrixXd> Hbz_m(ws.H0_bz.data(), p, n);
             Eigen::Map<const Eigen::MatrixXd> Wb_m(ws.Wb.data(), n, p);
             Eigen::Map<const Eigen::MatrixXd> Si_m(ws.S_inv.data(), p, p);
@@ -1894,7 +1904,7 @@ void ar1_step_core(
 
     for (int r = 0; r < p; ++r) {
         beta_h[r] = beta_h0[r] + ws.step_all[static_cast<std::size_t>(r)];
-        se_beta_h[r] = std::sqrt(ws.S_inv[static_cast<std::size_t>(r) + static_cast<std::size_t>(r) * static_cast<std::size_t>(p)]);
+        se_beta_h[r] = std::sqrt(std::max(0.0, ws.S_inv[static_cast<std::size_t>(r) + static_cast<std::size_t>(r) * static_cast<std::size_t>(p)]));
     }
     for (int r = 0; r < n; ++r) v_h[r] = v_h0[r] + ws.step_all[static_cast<std::size_t>(p + r)];
 
@@ -1934,7 +1944,7 @@ void ar1_step_core(
                 prec.solve_P(r_in, z_out, nth);
             };
             const fhl::PcgResult rdv = fhl::pcg_solve(n, ws.c_vh1.data(), ws.dv1.data(), hzz_mv, hzz_prec, ws.pcg_ws, pcg_cfg, nth, true);
-            if (!rdv.converged) Rf_error("Singular matrix in AR1frailtyHL (dv1 PCG)");
+            if (!rdv.converged) fhl::throw_error("Singular matrix in AR1frailtyHL (dv1 PCG)");
         }
 
         for (int r = 0; r < n; ++r) ws.dWi1[static_cast<std::size_t>(r)] = ws.Wi[static_cast<std::size_t>(r)] * ws.dv1[static_cast<std::size_t>(r)];
@@ -1976,7 +1986,7 @@ void ar1_step_core(
                 need_g1, ws.dWi1.data(), ws.dBi1.data(), ws.dAs1.data(),
                 0, nullptr, nullptr, nullptr, nullptr,
                 false, 25, nth, tr_res)) {
-            Rf_error("Singular matrix in AR1frailtyHL (trace)");
+            fhl::throw_error("Singular matrix in AR1frailtyHL (trace)");
         }
     }
 
@@ -2038,7 +2048,7 @@ void ar1_step_core(
         if (!varfixed) {
             const double denom_a = static_cast<double>(n) - tr_Hzz_IArho_oa - nonneg_adj;
             const double a_old = alpha_h;
-            if (!std::isfinite(viv) || !std::isfinite(denom_a)) Rf_error("Singular dispersion update in AR1frailtyHL");
+            if (!std::isfinite(viv) || !std::isfinite(denom_a)) fhl::throw_error("Singular dispersion update in AR1frailtyHL");
             if (denom_a <= 0.0) alpha_h = (viv > 0.0) ? std::min(a_old * 2.0, a_old + 5.0) : (0.5 * a_old);
             else {
                 const double a_raw = viv / denom_a;
@@ -2087,7 +2097,7 @@ void ar1_step_core(
         if (!varfixed) {
             const double denom_a = static_cast<double>(n) - gamma1 - gamma21 - nonneg_adj;
             const double a_old = alpha_h;
-            if (!std::isfinite(viv) || !std::isfinite(denom_a)) Rf_error("Singular dispersion update in AR1frailtyHL");
+            if (!std::isfinite(viv) || !std::isfinite(denom_a)) fhl::throw_error("Singular dispersion update in AR1frailtyHL");
             if (denom_a <= 0.0) alpha_h = (viv > 0.0) ? std::min(a_old * 2.0, a_old + 5.0) : (0.5 * a_old);
             else {
                 const double a_raw = viv / denom_a;
@@ -2162,7 +2172,7 @@ void ar1_step_core(
                     prec.solve_P(r_in, z_out, nth);
                 };
                 const fhl::PcgResult rdr = fhl::pcg_solve(n, ws.c_rho.data(), ws.dv_rho.data(), hzz_mv, hzz_prec, ws.pcg_ws, pcg_cfg, nth, true);
-                if (!rdr.converged) Rf_error("Singular matrix in AR1frailtyHL (dv_rho PCG)");
+                if (!rdr.converged) fhl::throw_error("Singular matrix in AR1frailtyHL (dv_rho PCG)");
             }
 
             for (int r = 0; r < n; ++r) ws.dWi_rho[static_cast<std::size_t>(r)] = ws.Wi[static_cast<std::size_t>(r)] * ws.dv_rho[static_cast<std::size_t>(r)];
@@ -2184,7 +2194,7 @@ void ar1_step_core(
                         ws, n, m, alpha_sc, prec_sc, ws.Wi.data(), clam0_out, ws.As.data(), ws.mu_step.data(),
                         true, dw_r, db_r, da_r, 0, nullptr, nullptr, nullptr, nullptr,
                         false, 35, nth, tr_rho_res)) {
-                    Rf_error("Singular matrix in AR1frailtyHL (rho trace)");
+                    fhl::throw_error("Singular matrix in AR1frailtyHL (rho trace)");
                 }
             }
             double tr_g_rho = alpha_sc * tr_rho_res.tr_G1;
@@ -2216,7 +2226,7 @@ void ar1_step_core(
         d2f_rho = 3.0 * c1 * rho2 + 2.0 * c2 * rho_0 + c3;
     }
     if (!std::isfinite(df_rho) || !std::isfinite(d2f_rho) || (!varfixed && d2f_rho == 0.0)) {
-        Rf_error("Singular Hessian for rho in AR1frailtyHL");
+        fhl::throw_error("Singular Hessian for rho in AR1frailtyHL");
     }
     double rho_step = 0.0;
     if (varfixed && d2f_rho >= -1e-12) rho_step = std::max(-0.2, std::min(0.2, 0.1 * df_rho));
@@ -2225,7 +2235,7 @@ void ar1_step_core(
         if (varfixed && std::abs(rho_step) > 0.3) rho_step = (rho_step > 0.0) ? 0.3 : -0.3;
     }
     double rho_next = rho_0 + rho_step;
-    if (!std::isfinite(rho_next)) Rf_error("Non-finite rho update in AR1frailtyHL");
+    if (!std::isfinite(rho_next)) fhl::throw_error("Non-finite rho update in AR1frailtyHL");
     if (std::abs(rho_next) >= 1.0) {
         rho_next = 0.5 * (rho_0 + (rho_next > 0.0 ? 0.99 : -0.99));
         if (rho_capped_out) *rho_capped_out = 1;
@@ -2302,13 +2312,13 @@ void ar1_se_core(
                 fhl::gram0(xzv, true, ws.risk, ws.Wi.data(), ws.clam0.data(), ws.As.data(), ws.H0.data(), ws.gram_ws);
                 Eigen::MatrixXd H0_bb = Eigen::Map<const Eigen::MatrixXd>(ws.H0.data(), r_tot, r_tot).topLeftCorner(p, p);
                 Eigen::MatrixXd H0_bb_inv(p, p);
-                if (!ws.solver.solve_inv(H0_bb.data(), H0_bb_inv.data(), p)) Rf_error("Singular matrix in AR1frailtyHL (Cox limit H0_bb)");
+                if (!ws.solver.solve_inv(H0_bb.data(), H0_bb_inv.data(), p)) fhl::throw_error("Singular matrix in AR1frailtyHL (Cox limit H0_bb)");
                 H0_bb_inv *= 2.0 * pi_val;
                 logdet_bb = ws.solver.logdet_spd(H0_bb_inv.data(), p);
             } else {
                 fhl::build_x_blocks(xzv, ws.risk, ws.Wi.data(), ws.clam0.data(), ws.As.data(), ws.H0_bb.data(), ws.H0_bz.data(), ws.gram_ws);
                 Eigen::MatrixXd H0_bb_inv(p, p);
-                if (!ws.solver.solve_inv(ws.H0_bb.data(), H0_bb_inv.data(), p)) Rf_error("Singular matrix in AR1frailtyHL (Cox limit H0_bb)");
+                if (!ws.solver.solve_inv(ws.H0_bb.data(), H0_bb_inv.data(), p)) fhl::throw_error("Singular matrix in AR1frailtyHL (Cox limit H0_bb)");
                 H0_bb_inv *= 2.0 * pi_val;
                 logdet_bb = ws.solver.logdet_spd(H0_bb_inv.data(), p);
             }
@@ -2332,7 +2342,7 @@ void ar1_se_core(
                     for (int r = 0; r < n; ++r) sc_H22(r, c) = a_se * ws.H0[static_cast<std::size_t>(p + r) + static_cast<std::size_t>(r_tot) * static_cast<std::size_t>(p + c)];
                 }
                 prec.add_scaled_prec(sc_H22.data(), n, 0, 1.0);
-                if (!ws.solver.solve_inv(sc_H22.data(), sc_H22_inv.data(), n)) Rf_error("Singular matrix in AR1frailtyHL (scaled H_se)");
+                if (!ws.solver.solve_inv(sc_H22.data(), sc_H22_inv.data(), n)) fhl::throw_error("Singular matrix in AR1frailtyHL (scaled H_se)");
                 const double logdet_sc_H22 = ws.solver.logdet_spd(sc_H22.data(), n);
                 double logdet_2pi_Sinv = 0.0;
                 if (p > 0) {
@@ -2341,7 +2351,7 @@ void ar1_se_core(
                     Eigen::MatrixXd WB_sc = sc_H22_inv * B_sc;
                     Eigen::MatrixXd S_bb = H0_m.topLeftCorner(p, p) - a_se * (B_sc.transpose() * WB_sc);
                     Eigen::MatrixXd S_inv(p, p);
-                    if (!ws.solver.solve_inv(S_bb.data(), S_inv.data(), p)) Rf_error("Singular matrix in AR1frailtyHL (scaled H_se)");
+                    if (!ws.solver.solve_inv(S_bb.data(), S_inv.data(), p)) fhl::throw_error("Singular matrix in AR1frailtyHL (scaled H_se)");
                     Eigen::MatrixXd mat_2pi = (2.0 * pi_val) * S_inv;
                     logdet_2pi_Sinv = ws.solver.logdet_spd(mat_2pi.data(), p);
                     Eigen::MatrixXd K_bp = S_inv * WB_sc.transpose();
@@ -2364,13 +2374,13 @@ void ar1_se_core(
                 double logdet_tot = 0.0, logdet_zz = 0.0;
                 if (p > 0) {
                     if (!ws.solver.lognormal_inverse_logdet(ws.H.data(), p, n, nullptr, ws.Hinv.data(), nullptr, &logdet_tot)) {
-                        Rf_error("Singular matrix in AR1frailtyHL (H_se)");
+                        fhl::throw_error("Singular matrix in AR1frailtyHL (H_se)");
                     }
                     Eigen::MatrixXd S_inv_c = Eigen::Map<const Eigen::MatrixXd>(ws.Hinv.data(), r_tot, r_tot).topLeftCorner(p, p);
                     const double ld_Sinv = ws.solver.logdet_spd(S_inv_c.data(), p);
                     logdet_zz = logdet_tot + ld_Sinv;
                 } else {
-                    if (!ws.solver.solve_inv(ws.H.data(), ws.Hinv.data(), r_tot)) Rf_error("Singular matrix in AR1frailtyHL (H_se)");
+                    if (!ws.solver.solve_inv(ws.H.data(), ws.Hinv.data(), r_tot)) fhl::throw_error("Singular matrix in AR1frailtyHL (H_se)");
                     logdet_zz = ws.solver.logdet_spd(ws.H.data(), n);
                     logdet_tot = logdet_zz;
                 }
@@ -2399,7 +2409,7 @@ void ar1_se_core(
                     prec.add_scaled_prec(H_buf.data(), n, 0, prec_sc);
                 }
                 if (!fhl::SchurSolver::chol_inplace(H_buf)) {
-                    Rf_error("Singular matrix in AR1frailtyHL (Tier-M H_se)");
+                    fhl::throw_error("Singular matrix in AR1frailtyHL (Tier-M H_se)");
                 }
                 fhl::DoubleDouble ld_dd{};
                 for (int r = 0; r < n; ++r) ld_dd.add(2.0 * std::log(H_buf(r, r)));
@@ -2420,12 +2430,12 @@ void ar1_se_core(
                         }
                     }
                     if (!ws.solver.solve_inv(ws.S_bb.data(), ws.S_inv.data(), p)) {
-                        Rf_error("Singular matrix in AR1frailtyHL (Tier-M S_se)");
+                        fhl::throw_error("Singular matrix in AR1frailtyHL (Tier-M S_se)");
                     }
                     Eigen::Map<Eigen::MatrixXd>(ws.V_bz.data(), n, p).noalias() = alpha_sc * Wb_map;
                 }
                 if (!fhl::SchurSolver::invert_lower_chol_inplace(H_buf, n, ws.chol_inv_buf)) {
-                    Rf_error("Singular matrix in AR1frailtyHL (Tier-M inv_se)");
+                    fhl::throw_error("Singular matrix in AR1frailtyHL (Tier-M inv_se)");
                 }
                 fhl::DoubleDouble m1{}, m2{}, m3{};
                 for (int r = 0; r < n; ++r) {
@@ -2443,7 +2453,7 @@ void ar1_se_core(
                 tr_se.tr_M3 = m3.to_double();
             } else {
                 if (!prec.factorize_P(ws.mu_step.data(), alpha_sc, prec_sc)) {
-                    Rf_error("Singular matrix in AR1frailtyHL (P_sp se_core)");
+                    fhl::throw_error("Singular matrix in AR1frailtyHL (P_sp se_core)");
                 }
                 const fhl::PcgConfig pcg_cfg{200, 1e-10, 1e-14};
                 if (p > 0) {
@@ -2451,7 +2461,7 @@ void ar1_se_core(
                             ws, p, n, alpha_sc, prec_sc, ws.H0_bb.data(), ws.H0_bz.data(),
                             nullptr, nullptr, false, ws.S_inv.data(), ws.Wb.data(),
                             nullptr, nullptr, pcg_cfg, nth)) {
-                        Rf_error("Singular matrix in AR1frailtyHL (Schur-PCG se_core)");
+                        fhl::throw_error("Singular matrix in AR1frailtyHL (Schur-PCG se_core)");
                     }
                     Eigen::Map<Eigen::MatrixXd>(ws.V_bz.data(), n, p).noalias() =
                         alpha_sc * Eigen::Map<const Eigen::MatrixXd>(ws.Wb.data(), n, p);
@@ -2461,7 +2471,7 @@ void ar1_se_core(
                         false, nullptr, nullptr, nullptr,
                         0, nullptr, nullptr, nullptr, nullptr,
                         true, 25, nth, tr_se)) {
-                    Rf_error("Singular matrix in AR1frailtyHL (se_core trace)");
+                    fhl::throw_error("Singular matrix in AR1frailtyHL (se_core trace)");
                 }
             }
 
@@ -2534,46 +2544,46 @@ extern "C" SEXP fhl_fit_cox_ar1(
             TYPEOF(del_s) != REALSXP || TYPEOF(di_s) != REALSXP ||
             TYPEOF(beta_init_s) != REALSXP || TYPEOF(v_init_s) != REALSXP ||
             TYPEOF(alpha_init_s) != REALSXP) {
-            Rf_error("Invalid arguments passed to fhl_fit_cox_ar1");
+            fhl::throw_error("Invalid arguments passed to fhl_fit_cox_ar1");
         }
         if (TYPEOF(z_list_s) == VECSXP && !Rf_isS4(z_list_s) && Rf_length(z_list_s) != 1) {
-            Rf_error("z_list_s must be a list of length 1 in fhl_fit_cox_ar1");
+            fhl::throw_error("z_list_s must be a list of length 1 in fhl_fit_cox_ar1");
         }
         const int n = Rf_nrows(x_s), p = Rf_ncols(x_s);
         if (n <= 0 || p < 0) {
-            Rf_error("Invalid X dimensions (%d x %d) in fhl_fit_cox_ar1", n, p);
+            fhl::throw_error("Invalid X dimensions (%d x %d) in fhl_fit_cox_ar1", n, p);
         }
         const int r_tot = p + n;
-        if (Rf_length(mord_s) != 1) Rf_error("mord_s must be scalar in fhl_fit_cox_ar1");
+        if (Rf_length(mord_s) != 1) fhl::throw_error("mord_s must be scalar in fhl_fit_cox_ar1");
         const int mord = Rf_asInteger(mord_s);
-        if (mord == NA_INTEGER || (mord != 0 && mord != 1)) Rf_error("mord must be 0 or 1 in fhl_fit_cox_ar1");
-        if (Rf_length(dord_s) != 1) Rf_error("dord_s must be scalar in fhl_fit_cox_ar1");
+        if (mord == NA_INTEGER || (mord != 0 && mord != 1)) fhl::throw_error("mord must be 0 or 1 in fhl_fit_cox_ar1");
+        if (Rf_length(dord_s) != 1) fhl::throw_error("dord_s must be scalar in fhl_fit_cox_ar1");
         const int dord = Rf_asInteger(dord_s);
-        if (dord == NA_INTEGER || (dord != 0 && dord != 1 && dord != 2)) Rf_error("dord must be 0, 1, or 2 in fhl_fit_cox_ar1");
-        if (Rf_length(varfixed_s) != 1) Rf_error("varfixed_s must be scalar in fhl_fit_cox_ar1");
+        if (dord == NA_INTEGER || (dord != 0 && dord != 1 && dord != 2)) fhl::throw_error("dord must be 0, 1, or 2 in fhl_fit_cox_ar1");
+        if (Rf_length(varfixed_s) != 1) fhl::throw_error("varfixed_s must be scalar in fhl_fit_cox_ar1");
         const int varfixed = Rf_asLogical(varfixed_s);
-        if (varfixed == NA_LOGICAL) Rf_error("varfixed must be non-NA logical in fhl_fit_cox_ar1");
-        if (Rf_length(varnonneg_s) != 1) Rf_error("varnonneg_s must be scalar in fhl_fit_cox_ar1");
+        if (varfixed == NA_LOGICAL) fhl::throw_error("varfixed must be non-NA logical in fhl_fit_cox_ar1");
+        if (Rf_length(varnonneg_s) != 1) fhl::throw_error("varnonneg_s must be scalar in fhl_fit_cox_ar1");
         const int varnonneg = Rf_asLogical(varnonneg_s);
-        if (varnonneg == NA_LOGICAL) Rf_error("varnonneg must be non-NA logical in fhl_fit_cox_ar1");
-        if (Rf_length(max_iter_s) != 1) Rf_error("max_iter_s must be scalar in fhl_fit_cox_ar1");
+        if (varnonneg == NA_LOGICAL) fhl::throw_error("varnonneg must be non-NA logical in fhl_fit_cox_ar1");
+        if (Rf_length(max_iter_s) != 1) fhl::throw_error("max_iter_s must be scalar in fhl_fit_cox_ar1");
         const int max_iter = Rf_asInteger(max_iter_s);
-        if (max_iter == NA_INTEGER || max_iter < 1) Rf_error("max_iter must be >= 1 in fhl_fit_cox_ar1");
-        if (Rf_length(convergence_s) != 1) Rf_error("convergence_s must be scalar in fhl_fit_cox_ar1");
+        if (max_iter == NA_INTEGER || max_iter < 1) fhl::throw_error("max_iter must be >= 1 in fhl_fit_cox_ar1");
+        if (Rf_length(convergence_s) != 1) fhl::throw_error("convergence_s must be scalar in fhl_fit_cox_ar1");
         const double tol = Rf_asReal(convergence_s);
-        if (!R_FINITE(tol) || tol <= 0.0) Rf_error("convergence must be positive finite in fhl_fit_cox_ar1");
+        if (!R_FINITE(tol) || tol <= 0.0) fhl::throw_error("convergence must be positive finite in fhl_fit_cox_ar1");
 
         Ar1Workspace ws;
         fhl::unpack_risk(Mi_s, ws.risk);
-        if (ws.risk.n != n) Rf_error("Risk-set row count (%d) does not match n (%d) in fhl_fit_cox_ar1", ws.risk.n, n);
+        if (ws.risk.n != n) fhl::throw_error("Risk-set row count (%d) does not match n (%d) in fhl_fit_cox_ar1", ws.risk.n, n);
         if (Rf_length(idx2_s) != 1 || Rf_asInteger(idx2_s) == NA_INTEGER || Rf_asInteger(idx2_s) != ws.risk.m) {
-            Rf_error("idx2_s must equal risk.m (%d) in fhl_fit_cox_ar1", ws.risk.m);
+            fhl::throw_error("idx2_s must equal risk.m (%d) in fhl_fit_cox_ar1", ws.risk.m);
         }
-        if (Rf_length(del_s) != n) Rf_error("del_s length mismatch in fhl_fit_cox_ar1 (expected %d)", n);
-        if (Rf_length(di_s) != ws.risk.m) Rf_error("di_s length mismatch in fhl_fit_cox_ar1 (expected %d)", ws.risk.m);
-        if (Rf_length(beta_init_s) != p) Rf_error("beta_init_s length mismatch in fhl_fit_cox_ar1 (expected %d)", p);
-        if (Rf_length(v_init_s) != n) Rf_error("v_init_s length mismatch in fhl_fit_cox_ar1 (expected %d)", n);
-        if (Rf_length(alpha_init_s) != 1) Rf_error("alpha_init_s length mismatch in fhl_fit_cox_ar1 (expected 1)");
+        if (Rf_length(del_s) != n) fhl::throw_error("del_s length mismatch in fhl_fit_cox_ar1 (expected %d)", n);
+        if (Rf_length(di_s) != ws.risk.m) fhl::throw_error("di_s length mismatch in fhl_fit_cox_ar1 (expected %d)", ws.risk.m);
+        if (Rf_length(beta_init_s) != p) fhl::throw_error("beta_init_s length mismatch in fhl_fit_cox_ar1 (expected %d)", p);
+        if (Rf_length(v_init_s) != n) fhl::throw_error("v_init_s length mismatch in fhl_fit_cox_ar1 (expected %d)", n);
+        if (Rf_length(alpha_init_s) != 1) fhl::throw_error("alpha_init_s length mismatch in fhl_fit_cox_ar1 (expected 1)");
 
         const double *del_ptr = REAL(del_s);
         const double *di_ptr = REAL(di_s);
@@ -2581,17 +2591,17 @@ extern "C" SEXP fhl_fit_cox_ar1(
         const double *v_in = REAL(v_init_s);
         double alpha_curr = REAL(alpha_init_s)[0];
         for (int i = 0; i < n; ++i) {
-            if (!R_FINITE(del_ptr[i])) Rf_error("del_s contains non-finite values in fhl_fit_cox_ar1");
-            if (!R_FINITE(v_in[i])) Rf_error("v_init_s contains non-finite values in fhl_fit_cox_ar1");
+            if (!R_FINITE(del_ptr[i])) fhl::throw_error("del_s contains non-finite values in fhl_fit_cox_ar1");
+            if (!R_FINITE(v_in[i])) fhl::throw_error("v_init_s contains non-finite values in fhl_fit_cox_ar1");
         }
         for (int r = 0; r < ws.risk.m; ++r) {
-            if (!R_FINITE(di_ptr[r])) Rf_error("di_s contains non-finite values in fhl_fit_cox_ar1");
+            if (!R_FINITE(di_ptr[r]) || di_ptr[r] <= 0.0) fhl::throw_error("di_s must be positive finite in fhl_fit_cox_ar1");
         }
         for (int j = 0; j < p; ++j) {
-            if (!R_FINITE(beta_in[j])) Rf_error("beta_init_s contains non-finite values in fhl_fit_cox_ar1");
+            if (!R_FINITE(beta_in[j])) fhl::throw_error("beta_init_s contains non-finite values in fhl_fit_cox_ar1");
         }
         if (!R_FINITE(alpha_curr) || alpha_curr < 0.0) {
-            Rf_error("alpha_init_s must be finite and non-negative in fhl_fit_cox_ar1");
+            fhl::throw_error("alpha_init_s must be finite and non-negative in fhl_fit_cox_ar1");
         }
 
         ws.prec.init_topology(z_list_s, n, ws.risk);
@@ -2606,17 +2616,17 @@ extern "C" SEXP fhl_fit_cox_ar1(
         if (n > 0) std::copy_n(v_in, n, ws.v_curr.data());
         double rho = 0.5;
 
-        SEXP beta_h0_s = PROTECT(Rf_allocMatrix(REALSXP, p, 1));
-        SEXP v_h0_s = PROTECT(Rf_allocMatrix(REALSXP, n, 1));
-        SEXP beta_h_s = PROTECT(Rf_allocMatrix(REALSXP, p, 1));
-        SEXP v_h_s = PROTECT(Rf_allocMatrix(REALSXP, n, 1));
-        SEXP alpha_h0_out_s = PROTECT(Rf_allocVector(REALSXP, 1));
-        SEXP alpha_h_out_s = PROTECT(Rf_allocVector(REALSXP, 1));
-        SEXP dft_s = PROTECT(Rf_allocMatrix(REALSXP, r_tot, 1));
-        SEXP Hinv_s = compact_ret ? R_NilValue : PROTECT(Rf_allocMatrix(REALSXP, r_tot, r_tot));
-        SEXP clam0_s = PROTECT(Rf_allocMatrix(REALSXP, n, 1));
-        SEXP se_beta_s = PROTECT(Rf_allocMatrix(REALSXP, p, 1));
-        const int n_prot_base = compact_ret ? 9 : 10;
+        fhl::ProtectGuard pg;
+        SEXP beta_h0_s = pg.protect(Rf_allocMatrix(REALSXP, p, 1));
+        SEXP v_h0_s = pg.protect(Rf_allocMatrix(REALSXP, n, 1));
+        SEXP beta_h_s = pg.protect(Rf_allocMatrix(REALSXP, p, 1));
+        SEXP v_h_s = pg.protect(Rf_allocMatrix(REALSXP, n, 1));
+        SEXP alpha_h0_out_s = pg.protect(Rf_allocVector(REALSXP, 1));
+        SEXP alpha_h_out_s = pg.protect(Rf_allocVector(REALSXP, 1));
+        SEXP dft_s = pg.protect(Rf_allocMatrix(REALSXP, r_tot, 1));
+        SEXP Hinv_s = compact_ret ? R_NilValue : pg.protect(Rf_allocMatrix(REALSXP, r_tot, r_tot));
+        SEXP clam0_s = pg.protect(Rf_allocMatrix(REALSXP, n, 1));
+        SEXP se_beta_s = pg.protect(Rf_allocMatrix(REALSXP, p, 1));
 
         double err = 1.0;
         int print_i = 1;
@@ -2680,8 +2690,7 @@ extern "C" SEXP fhl_fit_cox_ar1(
                 ws.prec.add_scaled_prec(H_buf.data(), n, 0, 1.0);
                 Eigen::LLT<Eigen::Ref<Eigen::MatrixXd>> llt_w(H_buf);
                 if (llt_w.info() != Eigen::Success) {
-                    UNPROTECT(n_prot_base);
-                    Rf_error("Singular matrix in AR1frailtyHL (full Hinv)");
+                    fhl::throw_error("Singular matrix in AR1frailtyHL (full Hinv)");
                 }
                 if (p > 0) {
                     Eigen::Map<const Eigen::MatrixXd> Hbz_m(ws.H0_bz.data(), p, n);
@@ -2690,8 +2699,7 @@ extern "C" SEXP fhl_fit_cox_ar1(
                     Eigen::MatrixXd S_bb = Eigen::Map<const Eigen::MatrixXd>(ws.H0_bb.data(), p, p) - a0_fin * (Hbz_m * Wb_sc);
                     Eigen::MatrixXd S_inv(p, p);
                     if (!ws.solver.solve_inv(S_bb.data(), S_inv.data(), p)) {
-                        UNPROTECT(n_prot_base);
-                        Rf_error("Singular matrix in AR1frailtyHL (full Hinv S)");
+                        fhl::throw_error("Singular matrix in AR1frailtyHL (full Hinv S)");
                     }
                     Eigen::MatrixXd K_bp = S_inv * Wb_sc.transpose();
                     Eigen::MatrixXd W_inv = Eigen::MatrixXd::Identity(n, n);
@@ -2709,12 +2717,29 @@ extern "C" SEXP fhl_fit_cox_ar1(
                 }
             } else {
                 ws.prec.add_scaled_prec(H_buf.data(), n, 0, 1.0 / a0_fin);
-                if (!ws.solver.eval_exact_schur_inplace(
-                        p, n, H_buf, ws.H0_bb.data(), ws.H0_bz.data(),
-                        nullptr, nullptr, nullptr, nullptr,
-                        (p > 0) ? ws.S_inv.data() : nullptr, nullptr)) {
-                    UNPROTECT(n_prot_base);
-                    Rf_error("Singular matrix in AR1frailtyHL (full Hinv)");
+                if (!fhl::SchurSolver::chol_inplace(H_buf)) {
+                    fhl::throw_error("Singular matrix in AR1frailtyHL (full Hinv)");
+                }
+                if (p > 0) {
+                    Eigen::Map<const Eigen::MatrixXd> Hbz_m(ws.H0_bz.data(), p, n);
+                    Eigen::Map<Eigen::MatrixXd> Wb_m(ws.Wb.data(), n, p);
+                    Wb_m.noalias() = Hbz_m.transpose();
+                    fhl::SchurSolver::llt_solve_from_lower(H_buf, Wb_m);
+                    Eigen::MatrixXd S_bb = Eigen::Map<const Eigen::MatrixXd>(ws.H0_bb.data(), p, p) - Hbz_m * Wb_m;
+                    if (!ws.solver.solve_inv(S_bb.data(), ws.S_inv.data(), p)) {
+                        fhl::throw_error("Singular matrix in AR1frailtyHL (full Hinv S)");
+                    }
+                    Eigen::Map<const Eigen::MatrixXd> Si_m(ws.S_inv.data(), p, p);
+                    Eigen::Map<Eigen::MatrixXd> Pbz_m(ws.P_bz.data(), p, n);
+                    Pbz_m.noalias() = -Si_m * Wb_m.transpose();
+                }
+                if (!fhl::SchurSolver::invert_lower_chol_inplace(H_buf, n, ws.chol_inv_buf)) {
+                    fhl::throw_error("Singular matrix in AR1frailtyHL (full Hinv)");
+                }
+                if (p > 0) {
+                    Eigen::Map<const Eigen::MatrixXd> Wb_m(ws.Wb.data(), n, p);
+                    Eigen::Map<const Eigen::MatrixXd> Pbz_m(ws.P_bz.data(), p, n);
+                    H_buf.noalias() -= Wb_m * Pbz_m;
                 }
                 Eigen::Map<Eigen::MatrixXd> Hi_m(REAL(Hinv_s), r_tot, r_tot);
                 if (p > 0) {
@@ -2728,7 +2753,7 @@ extern "C" SEXP fhl_fit_cox_ar1(
             ws.prec.update_rho(rho_h_last);
         }
 
-        SEXP res2 = PROTECT(Rf_allocVector(VECSXP, 25));
+        SEXP res2 = pg.protect(Rf_allocVector(VECSXP, 25));
         SET_VECTOR_ELT(res2, 0, x_s);
         SET_VECTOR_ELT(res2, 1, R_NilValue);
         SET_VECTOR_ELT(res2, 2, y_s);
@@ -2763,7 +2788,7 @@ extern "C" SEXP fhl_fit_cox_ar1(
             varfixed, varnonneg, is_cox_limit, tier, scalars
         );
 
-        SEXP res3 = PROTECT(Rf_allocVector(VECSXP, 7));
+        SEXP res3 = pg.protect(Rf_allocVector(VECSXP, 7));
         SET_VECTOR_ELT(res3, 0, Rf_ScalarReal(0.0));
         for (int j = 0; j < 5; ++j) {
             SEXP s_val = PROTECT(Rf_allocMatrix(REALSXP, 1, 1));
@@ -2773,14 +2798,14 @@ extern "C" SEXP fhl_fit_cox_ar1(
         }
         SET_VECTOR_ELT(res3, 6, Rf_ScalarReal(scalars[5]));
 
-        SEXP out = PROTECT(Rf_allocVector(VECSXP, 5));
+        SEXP out = pg.protect(Rf_allocVector(VECSXP, 5));
         SET_VECTOR_ELT(out, 0, res2);
         SET_VECTOR_ELT(out, 1, res3);
         SET_VECTOR_ELT(out, 2, Rf_ScalarInteger(print_i));
         SET_VECTOR_ELT(out, 3, Rf_ScalarReal(print_err));
         SET_VECTOR_ELT(out, 4, R_NilValue);
 
-        UNPROTECT(n_prot_base + 3);
+        pg.release();
         return out;
     });
 }

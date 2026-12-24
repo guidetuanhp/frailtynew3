@@ -16,17 +16,17 @@ study.}
     \item{\code{id}}{Patient number for 128 patients}
     \item{\code{center}}{Enrolling center number for 13 hospitals}
     \item{\code{random}}{Date of randomization}
-    \item{\code{treat}}{Gamma-interferon treatment(rIFN-g) or placebo(Placebo)}
-    \item{\code{sex}}{Sex of each patient(male, female)}
+    \item{\code{treat}}{Gamma-interferon treatment (\code{rIFN-g}) or placebo (\code{placebo})}
+    \item{\code{sex}}{Sex of each patient (\code{male}, \code{female})}
     \item{\code{age}}{Age of each patient at study entry, in years}
     \item{\code{height}}{Height of each patient at study entry, in cm}
     \item{\code{weight}}{Weight of each patient at study entry, in kg}
-    \item{\code{inherit}}{Pattern of inheritance (autosomal recessive, X-linked)}
-    \item{\code{steroids}}{Using corticosteroids at times of study centry(1=Yes, 0=No)}
-    \item{\code{propylac}}{Using prophylactic antibiotics at time of study entry(1=Yes, 0=No)}
+    \item{\code{inherit}}{Pattern of inheritance (\code{autosomal}, \code{X-linked})}
+    \item{\code{steroids}}{Using corticosteroids at time of study entry (1=Yes, 0=No)}
+    \item{\code{propylac}}{Using prophylactic antibiotics at time of study entry (1=Yes, 0=No)}
     \item{\code{hos.cat}}{A categorization of the hospital region into 4 groups}
     \item{\code{tstart}}{Start of each time interval}
-    \item{\code{enum}}{Sequence number. For each patient, the infection records are in sequnce number order}
+    \item{\code{enum}}{Sequence number. For each patient, the infection records are in sequence number order}
     \item{\code{tstop}}{End of each time interval}
     \item{\code{status}}{Censoring indicator (1=uncensored, 0=censored)}
   }

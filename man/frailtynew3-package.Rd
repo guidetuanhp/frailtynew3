@@ -13,10 +13,7 @@ longitudinal linear mixed models and survival frailty models, and penalized vari
 \tabular{ll}{
 Package: \tab frailtynew3\cr
 Type: \tab Package\cr
-Version: \tab 3.0.0\cr
-Date: \tab 2026-11-27\cr
 License: \tab GPL (>= 2)\cr
-LazyLoad: \tab yes\cr
 }
 Verified monograph and literature errata are documented in
 \code{system.file("ERRATA.md", package = "frailtynew3")}.

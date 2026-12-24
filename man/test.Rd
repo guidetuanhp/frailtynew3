@@ -4,7 +4,7 @@
 \title{Simulated data with clustered competing risks}
 \description{
 A data set for the cause-specific hazard frailty model assuming a bivariate normal
-distribution is generated using a technique similar to Beyersmann et al. (2009) and
+distribution is generated using a technique similar to Beyersmann et al. (2007) and
 Christian et al. (2016). Let there be two event types, Types 1 and 2, as well as
 independent censoring. Consider a sample size N = 250 with (q, n_i) = (50, 5).
 Here, q is the number of clusters and n_i is the cluster size.

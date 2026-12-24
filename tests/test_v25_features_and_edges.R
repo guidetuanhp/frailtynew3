@@ -267,55 +267,58 @@ stopifnot(
 )
 
 # Competing risks Q = m_s * n > 2000 compact vs frailtyHL.full_matrix = TRUE parity
-set.seed(2026)
-n_cl_cr <- 1005L
-m_obs_cr <- 2L
-N_cr <- n_cl_cr * m_obs_cr
-cl_cr <- factor(rep(seq_len(n_cl_cr), each = m_obs_cr))
-x_cr <- rnorm(N_cr)
-v1_cr <- rnorm(n_cl_cr, sd = 0.5)[cl_cr]
-v2_cr <- rnorm(n_cl_cr, sd = 0.4)[cl_cr]
-rate1_cr <- exp(0.4 * x_cr + v1_cr)
-rate2_cr <- exp(-0.3 * x_cr + v2_cr)
-t_cr <- rexp(N_cr, rate = rate1_cr + rate2_cr + 0.15)
-u_cr <- runif(N_cr)
-p1_cr <- rate1_cr / (rate1_cr + rate2_cr + 0.15)
-p2_cr <- rate2_cr / (rate1_cr + rate2_cr + 0.15)
-ev_cr <- ifelse(u_cr < p1_cr, 1L, ifelse(u_cr < p1_cr + p2_cr, 2L, 0L))
-df_cr_big <- data.frame(time = t_cr, status = ev_cr, x = x_cr, cluster = cl_cr)
-inits_cr <- list(beta = c(0, 0), theta = diag(2) * 0.5, v = matrix(0, n_cl_cr, 2L))
-invisible(capture.output({
-  cr_compact <- hlike.frailty(CmpRsk(time, status) ~ x + cluster(cluster),
-                              data = df_cr_big, inits = inits_cr,
-                              frailty.cov = "unstructured",
-                              order = 1, MAX.ITER = 20, TOL = 1e-4)
-  op_fm <- options(frailtyHL.full_matrix = TRUE)
-  cr_full <- tryCatch(
-    hlike.frailty(CmpRsk(time, status) ~ x + cluster(cluster),
-                  data = df_cr_big, inits = inits_cr,
-                  frailty.cov = "unstructured",
-                  order = 1, MAX.ITER = 20, TOL = 1e-4),
-    finally = options(op_fm)
+# (gated behind FRAILTYHL_LONG_TESTS to keep CRAN check runtime fast)
+if (nzchar(Sys.getenv("FRAILTYHL_LONG_TESTS"))) {
+  set.seed(2026)
+  n_cl_cr <- 1005L
+  m_obs_cr <- 2L
+  N_cr <- n_cl_cr * m_obs_cr
+  cl_cr <- factor(rep(seq_len(n_cl_cr), each = m_obs_cr))
+  x_cr <- rnorm(N_cr)
+  v1_cr <- rnorm(n_cl_cr, sd = 0.5)[cl_cr]
+  v2_cr <- rnorm(n_cl_cr, sd = 0.4)[cl_cr]
+  rate1_cr <- exp(0.4 * x_cr + v1_cr)
+  rate2_cr <- exp(-0.3 * x_cr + v2_cr)
+  t_cr <- rexp(N_cr, rate = rate1_cr + rate2_cr + 0.15)
+  u_cr <- runif(N_cr)
+  p1_cr <- rate1_cr / (rate1_cr + rate2_cr + 0.15)
+  p2_cr <- rate2_cr / (rate1_cr + rate2_cr + 0.15)
+  ev_cr <- ifelse(u_cr < p1_cr, 1L, ifelse(u_cr < p1_cr + p2_cr, 2L, 0L))
+  df_cr_big <- data.frame(time = t_cr, status = ev_cr, x = x_cr, cluster = cl_cr)
+  inits_cr <- list(beta = c(0, 0), theta = diag(2) * 0.5, v = matrix(0, n_cl_cr, 2L))
+  invisible(capture.output({
+    cr_compact <- hlike.frailty(CmpRsk(time, status) ~ x + cluster(cluster),
+                                data = df_cr_big, inits = inits_cr,
+                                frailty.cov = "unstructured",
+                                order = 1, MAX.ITER = 20, TOL = 1e-4)
+    op_fm <- options(frailtyHL.full_matrix = TRUE)
+    cr_full <- tryCatch(
+      hlike.frailty(CmpRsk(time, status) ~ x + cluster(cluster),
+                    data = df_cr_big, inits = inits_cr,
+                    frailty.cov = "unstructured",
+                    order = 1, MAX.ITER = 20, TOL = 1e-4),
+      finally = options(op_fm)
+    )
+  }))
+  stopifnot(
+    cr_compact$converge == 1,
+    cr_full$converge == 1,
+    is.null(cr_compact$H),
+    is.null(cr_compact$H0),
+    is.matrix(cr_full$H),
+    is.matrix(cr_full$H0),
+    nrow(cr_full$H) == 2L + 2L * n_cl_cr,
+    all(is.finite(cr_full$H)),
+    all(is.finite(cr_full$H0)),
+    max(abs(cr_compact$beta$Estimate - cr_full$beta$Estimate)) <= 1e-7,
+    max(abs(cr_compact$beta$SE - cr_full$beta$SE)) <= 1e-7,
+    max(abs(cr_compact$theta$Estimate - cr_full$theta$Estimate)) <= 1e-7,
+    abs(cr_compact$h1 - cr_full$h1) <= 1e-7,
+    abs(cr_compact$hp - cr_full$hp) <= 1e-7,
+    abs(cr_compact$Ahp - cr_full$Ahp) <= 1e-7,
+    abs(cr_compact$rAIC - cr_full$rAIC) <= 1e-7,
+    abs(cr_compact$cAIC - cr_full$cAIC) <= 1e-7
   )
-}))
-stopifnot(
-  cr_compact$converge == 1,
-  cr_full$converge == 1,
-  is.null(cr_compact$H),
-  is.null(cr_compact$H0),
-  is.matrix(cr_full$H),
-  is.matrix(cr_full$H0),
-  nrow(cr_full$H) == 2L + 2L * n_cl_cr,
-  all(is.finite(cr_full$H)),
-  all(is.finite(cr_full$H0)),
-  max(abs(cr_compact$beta$Estimate - cr_full$beta$Estimate)) <= 1e-7,
-  max(abs(cr_compact$beta$SE - cr_full$beta$SE)) <= 1e-7,
-  max(abs(cr_compact$theta$Estimate - cr_full$theta$Estimate)) <= 1e-7,
-  abs(cr_compact$h1 - cr_full$h1) <= 1e-7,
-  abs(cr_compact$hp - cr_full$hp) <= 1e-7,
-  abs(cr_compact$Ahp - cr_full$Ahp) <= 1e-7,
-  abs(cr_compact$rAIC - cr_full$rAIC) <= 1e-7,
-  abs(cr_compact$cAIC - cr_full$cAIC) <= 1e-7
-)
+}
 
 cat("V2.5.0 FEATURES AND RESIDUAL EDGE TESTS PASS\n")

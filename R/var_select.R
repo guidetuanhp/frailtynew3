@@ -67,9 +67,6 @@ fhl_vs_prepare_data <- function(mc, formula, caller_env, build_risk = TRUE, allo
   temp[[1L]] <- as.name("model.frame")
   temp$formula <- subbars(formula)
   m <- eval(temp, caller_env)
-  mt_sp <- attr(m, "terms")
-  if (!is.null(attr(mt_sp, "specials")$strata) || !is.null(attr(mt_sp, "specials")$cluster))
-    stop("'strata()' and 'cluster()' terms are not supported in frailty.vs")
   Y <- model.extract(m, "response")
   if (!inherits(Y, "Surv") || !identical(attr(Y, "type"), "right"))
     stop("frailty.vs only supports right-censored Surv(time, status) responses")
@@ -142,31 +139,33 @@ fhl_vs_grid_vectors <- function(pen_type, tun1, tun2) {
 }
 
 fhl_vs_print_result <- function(result, model, penalty, formula, namesX, res1) {
-  print("Result of variable selection in frailty model")
-  print("==Fitted model==")
-  print(paste("model :", model))
-  print(paste("penalty :", penalty))
-  print("formula :")
-  print(formula)
-  cn <- if (result$convergence == 1) "converge" else "did not converge"
-  print(cn)
+  verbose <- fhl_is_verbose()
   if (!isTRUE(result$convergence == 1) || !is.finite(result$BIC) || result$BIC >= 99999.9) {
     warning(sprintf(
       "frailty.vs did not produce a converged/well-conditioned solution (convergence = %s, BIC = %s)",
       as.character(result$convergence), format(result$BIC)
     ))
   }
-  print("==Fixed coefficients==")
   print_mat <- cbind(result$beta, result$se)
   rownames(print_mat) <- namesX
   colnames(print_mat) <- c("Estimate", "Std. Error")
-  print(print_mat)
-  print("==Dispersion parameter==")
-  print(result$alpha)
-  print("==Tuning parameter==")
-  print(result$tuning_parameter)
-  print("==BIC==")
-  print(as.numeric(result$BIC))
+  if (verbose) {
+    print("Result of variable selection in frailty model")
+    print("==Fitted model==")
+    print(paste("model :", model))
+    print(paste("penalty :", penalty))
+    print("formula :")
+    cat(deparse1(formula), "\n", sep = "")
+    print(if (result$convergence == 1) "converge" else "did not converge")
+    print("==Fixed coefficients==")
+    print(print_mat)
+    print("==Dispersion parameter==")
+    print(result$alpha)
+    print("==Tuning parameter==")
+    print(result$tuning_parameter)
+    print("==BIC==")
+    print(as.numeric(result$BIC))
+  }
   result$res1 <- res1
   result$model <- model
   result$penalty <- penalty
@@ -283,6 +282,9 @@ frailty.vs <- function(
       stop(sprintf("'alpha' must have length %d for a %d-random-effect model", info$nrand, info$nrand))
     }
   }
+  if (!is.null(alpha) && isTRUE(varfixed) && !missing(varinit)) {
+    warning("'alpha' overrides 'varinit' when both are supplied with varfixed = TRUE")
+  }
   if (isTRUE(varfixed) || length(alpha) <= info$nrand) {
     if (has_data) {
       return(frailty1.vs(
@@ -319,11 +321,15 @@ print.frailty.vs <- function(x, digits = 5, ...) {
   if (!is.null(x$model)) cat("Model  : ", x$model, "\n", sep = "")
   if (!is.null(x$penalty)) cat("Penalty: ", toupper(x$penalty), "\n", sep = "")
   if (!is.null(x$formula)) {
-    cat("Formula: ", paste(deparse(x$formula), collapse = " "), "\n", sep = "")
+    cat("Formula: ", deparse1(x$formula), "\n", sep = "")
   }
   if (!is.null(x$repetition) || !is.null(x$convergence)) {
     st <- if (isTRUE(x$convergence == 1)) "converged" else "did not converge"
-    cat("Iterations: ", as.integer(x$repetition), " (", st, ")\n", sep = "")
+    if (!is.null(x$repetition)) {
+      cat("Iterations: ", as.integer(x$repetition), " (", st, ")\n", sep = "")
+    } else {
+      cat("Status: ", st, "\n", sep = "")
+    }
   }
   coef_mat <- if (!is.null(x$FixCoef)) {
     x$FixCoef
@@ -338,14 +344,20 @@ print.frailty.vs <- function(x, digits = 5, ...) {
   }
   if (!is.null(x$alpha)) {
     cat("\nDispersion parameter:\n")
-    print(round(as.numeric(x$alpha), digits = digits))
+    a_vals <- as.numeric(x$alpha)
+    if (is.matrix(x$alpha) && length(a_vals) == 3L) {
+      names(a_vals) <- c("var1", "var2", "cov12")
+    }
+    print(round(a_vals, digits = digits))
   }
   if (!is.null(x$tuning_parameter)) {
     cat("\nTuning parameter:\n")
     print(x$tuning_parameter)
   }
   if (!is.null(x$BIC)) {
-    cat("\nBIC: ", format(as.numeric(x$BIC), digits = max(digits, 5L)), "\n", sep = "")
+    bic_num <- as.numeric(x$BIC)[1L]
+    bic_str <- if (is.finite(bic_num)) sprintf("%.*f", as.integer(digits), bic_num) else as.character(bic_num)
+    cat("\nBIC: ", bic_str, "\n", sep = "")
   }
   invisible(x)
 }
@@ -363,7 +375,7 @@ summary.frailty.vs <- function(object, ...) {
       Min.   = min(v_fin),
       Median = stats::median(v_fin),
       Mean   = mean(v_fin),
-      SD     = stats::sd(v_fin),
+      SD     = if (length(v_fin) > 1L) stats::sd(v_fin) else NA_real_,
       Max.   = max(v_fin)
     )
   } else {

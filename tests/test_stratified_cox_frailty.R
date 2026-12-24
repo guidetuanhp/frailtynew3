@@ -663,12 +663,11 @@ stopifnot(
 txt_sm <- paste(capture.output(print(sm_spec)), collapse = "\n")
 stopifnot(
   grepl("Hazard ratios:", txt_sm, fixed = TRUE),
-  grepl("Individual frailties:", txt_sm, fixed = TRUE),
+  grepl("Individual frailties (exp(v), 38 levels):", txt_sm, fixed = TRUE),
   grepl("exp(coef)", txt_sm, fixed = TRUE),
-  grepl("exp(v)", txt_sm, fixed = TRUE),
-  grepl("id:38", txt_sm, fixed = TRUE),
-  regexpr("Individual frailties:", txt_sm, fixed = TRUE) <
-    regexpr("Hazard ratios:", txt_sm, fixed = TRUE)
+  "id:38" %in% rownames(sm_spec$frailty),
+  regexpr("Hazard ratios:", txt_sm, fixed = TRUE) <
+    regexpr("Individual frailties", txt_sm, fixed = TRUE)
 )
 
 cat("All stratified Cox frailty tests PASSED!\n")

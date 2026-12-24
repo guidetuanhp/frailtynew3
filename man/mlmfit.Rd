@@ -36,12 +36,11 @@ or \code{1} for \code{HL(1,1)}.}
 \details{
 Both \code{HL(0,1)} (\code{mord = 0}) and \code{HL(1,1)} (\code{mord = 1}) use the
 Lee-Nelder REML dispersion approximation (\eqn{\partial\hat{\beta}/\partial\theta_k = 0};
-Ha, Jeong and Lee, 2017, Appendix 8.6.3). Note on CGD 2-RE reconciliation
-(\code{ISS-M23-011}): Section 8.4.2 of the monograph prints output from an early
-stop at iteration 91 in \code{v2.3} (\code{ISS-M23-006}), whereas \code{v2.4+}
-converges to the true joint fixed point in 97 iterations. See
-\code{system.file("ERRATA.md", package = "frailtynew3")} for verified Chapter 8
-errata (\code{ERR-CH8-01..08}).
+Ha, Jeong and Lee, 2017, Appendix 8.6.3). Note on CGD 2-RE reconciliation:
+Section 8.4.2 of the monograph prints output from an early stop at iteration 91,
+whereas the current estimator converges to the joint fixed point in 97 iterations.
+See \code{system.file("ERRATA.md", package = "frailtynew3")} for verified Chapter 8
+errata.
 }
 \value{
 An object of class \code{"mlmfit"} (a named list) containing:
@@ -56,6 +55,13 @@ An object of class \code{"mlmfit"} (a named list) containing:
 \item{convergence}{Final convergence criterion value.}
 \item{converged}{Logical indicator of convergence within \code{Maxiter}.}
 \item{status}{Convergence classification string (\code{"CONVERGED_INTERIOR"}, \code{"BOUNDARY_SOLUTION"}, or \code{"NOT_CONVERGED"}; returned when \code{mord = 1}).}
+
+\code{summary.mlmfit} returns an object of class \code{"summary.mlmfit"}
+containing the model formula, approximation method, convergence metadata,
+fixed-effect table (\code{F.Est}), dispersion estimates (\code{D.Est}), and
+summary statistics for the random effects (\code{v_summary}).
+\code{print.mlmfit} and \code{print.summary.mlmfit} print concise summaries and
+return \code{x} invisibly.
 }
 \references{
 Ha, I. D., Lee, Y. and Song, J. K. (2002). Hierarchical-likelihood approach for

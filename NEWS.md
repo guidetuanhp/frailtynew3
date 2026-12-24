@@ -25,7 +25,7 @@
   (use `mlmfit()` for AFT frailty models).
 * `frailtyHL(..., RandDist = "Gamma", dord = 0 | 2)` rejects non-binary
   random-effect design matrices `Z` (such as continuous random slopes), and
-  emits a warning for `dord = 1`; the Stirling correction in `fhl_cox_gamma.c`
+  emits a warning for `dord = 1`; the Stirling correction in `fhl_cox_gamma.cpp`
   also guards against `1 + alpha * (Z^T delta) <= 0`.
 * `CmpRsk()` now requires positive event cause codes to be sequential `1..m`
   starting at `1`.
@@ -48,7 +48,9 @@
     and `dW_surv^*/dgamma_k` + `dtau/dpsi` in `jmfit()`), achieving `0/126`
     convergence failures in competing-risks stress suites and `|grad| < 4e-7`
     (`renal` `jmfit2` converges in 25 iterations instead of 97).
-  - Planned to default to `TRUE` in `frailtyHL 3.0.0`.
+  - Defaults to `FALSE` to preserve backward compatibility with published
+    monograph estimates (opt-in via `exact.deriv = TRUE` or
+    `options(frailtyHL.exact.deriv = TRUE)`).
 * Added `ipcw.left = FALSE` to `hlike.frailty()`: `FALSE` (default) preserves
   right-continuous `G(t)` IPCW weights (Ha, Jeong & Lee 2017, Eq. 6.41), while
   `TRUE` selects left-continuous `G(t-)` for exact tie parity with `cmprsk::crr`.
@@ -91,7 +93,7 @@
 * **Shared C/OpenMP infrastructure:** Fixed `long double` risk-sweep cancellation,
   checked risk-set unpacking and `gesv` finiteness, hoisted loop `R_alloc`
   buffers (`2.10x` to `2.19x` LTRC Cox speedup), replaced all 12-digit
-  `3.14159*` literals with `M_PI`, and expanded `tests/test_omp_determinism.R`
+  `3.14159*` literals with `M_PI` across native source files, and expanded `tests/test_omp_determinism.R`
   to verify `0.0` ULP `%a` hex equality across all 11 sub-engines (`12` fits).
 
 ## Documentation and errata

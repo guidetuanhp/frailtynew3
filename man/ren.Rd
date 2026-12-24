@@ -3,7 +3,7 @@
 \docType{data}
 \title{Mammary tumor data}
 \description{
-The data set by presented Gail et al. (1980) is based on multiple occurrences of mammary tumors for 48
+The data set presented by Gail et al. (1980) is based on multiple occurrences of mammary tumors for 48
 female rats. The primary outcome of interest was time to development of a mammary
 tumor for 23 female rats in the treatment group and 25 female rats in the control
 group. Initially, 76 rats were injected with a carcinogen for mammary cancer at
@@ -29,9 +29,9 @@ The number of tumors ranges from 0 to 13.
   }
 }
 \references{
-Gail, M.H. Santner, T.J. and Brown, C.C. (1980), An analysis of comparative carcinogenesis experiments
+Gail, M. H., Santner, T. J. and Brown, C. C. (1980). An analysis of comparative carcinogenesis experiments
 based on multiple times to tumor. Biometrics, 36, 255-266.
 
 Ha, I. D., Jeong, J. H. and Lee, Y. (2017). Statistical modelling of survival data with
-random effects: h-likelihood approach. Springer, in press.
+random effects: h-likelihood approach. Springer.
 }

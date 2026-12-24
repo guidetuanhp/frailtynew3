@@ -488,15 +488,18 @@ bool SchurSolver::solve_schur_pcg(
         }
     }
 
-    if (rhs_b && (step_b_out || step_z_out)) {
+    if ((rhs_b || rhs_z) && (step_b_out || step_z_out)) {
         ensure_vec(buf_rs_, static_cast<std::size_t>(p));
         ensure_vec(buf_sx_, static_cast<std::size_t>(p));
-        Eigen::Map<const Eigen::VectorXd> rb_map(rhs_b, p);
         Eigen::Map<const Eigen::VectorXd> uz_map(u_z, Q);
         Eigen::Map<Eigen::VectorXd> rs_map(buf_rs_.data(), p);
         Eigen::Map<Eigen::VectorXd> sb_map(step_b_out ? step_b_out : buf_sx_.data(), p);
 
-        rs_map.noalias() = rb_map - Hbz_map * uz_map;
+        if (rhs_b) {
+            rs_map.noalias() = Eigen::Map<const Eigen::VectorXd>(rhs_b, p) - Hbz_map * uz_map;
+        } else {
+            rs_map.noalias() = -(Hbz_map * uz_map);
+        }
         sb_map = rs_map;
         llt_s.solveInPlace(sb_map);
         for (int i = 0; i < p; ++i) {
@@ -505,6 +508,12 @@ bool SchurSolver::solve_schur_pcg(
         if (step_z_out) {
             Eigen::Map<Eigen::VectorXd> sz_map(step_z_out, Q);
             sz_map.noalias() = uz_map - Wb_map * sb_map;
+            if (!sz_map.allFinite()) return false;
+        }
+    }
+    if (Wb_out) {
+        for (std::size_t idx = 0; idx < qp; ++idx) {
+            if (!std::isfinite(Wb_out[idx])) return false;
         }
     }
     return true;
@@ -527,7 +536,7 @@ bool SchurSolver::solve_schur_pcg_scaled(
     const PcgConfig &cfg,
     int nth
 ) {
-    if (p < 0 || Q < 0 || !d_diag) return false;
+    if (p < 0 || Q < 0 || (Q > 0 && !d_diag)) return false;
     if (step_z_out && Q > 0) std::fill_n(step_z_out, Q, 0.0);
     if (Wb_out && p > 0 && Q > 0) std::fill_n(Wb_out, static_cast<std::size_t>(Q) * static_cast<std::size_t>(p), 0.0);
 
@@ -634,15 +643,18 @@ bool SchurSolver::solve_schur_pcg_scaled(
         }
     }
 
-    if (rhs_b && (step_b_out || step_z_out)) {
+    if ((rhs_b || rhs_z) && (step_b_out || step_z_out)) {
         ensure_vec(buf_rs_, static_cast<std::size_t>(p));
         ensure_vec(buf_sx_, static_cast<std::size_t>(p));
-        Eigen::Map<const Eigen::VectorXd> rb_map(rhs_b, p);
         Eigen::Map<const Eigen::VectorXd> uz_map(u_z, Q);
         Eigen::Map<Eigen::VectorXd> rs_map(buf_rs_.data(), p);
         Eigen::Map<Eigen::VectorXd> sb_map(step_b_out ? step_b_out : buf_sx_.data(), p);
 
-        rs_map.noalias() = rb_map - Bsc_map.transpose() * uz_map;
+        if (rhs_b) {
+            rs_map.noalias() = Eigen::Map<const Eigen::VectorXd>(rhs_b, p) - Bsc_map.transpose() * uz_map;
+        } else {
+            rs_map.noalias() = -(Bsc_map.transpose() * uz_map);
+        }
         sb_map = rs_map;
         llt_s.solveInPlace(sb_map);
         for (int i = 0; i < p; ++i) {
@@ -654,7 +666,9 @@ bool SchurSolver::solve_schur_pcg_scaled(
                 for (int j = 0; j < p; ++j) {
                     acc_z -= Wb_sc[static_cast<std::size_t>(i) + static_cast<std::size_t>(Q) * static_cast<std::size_t>(j)] * sb_map[j];
                 }
-                step_z_out[i] = sd[i] * acc_z;
+                const double vz = sd[i] * acc_z;
+                if (!std::isfinite(vz)) return false;
+                step_z_out[i] = vz;
             }
         }
     }
@@ -662,7 +676,9 @@ bool SchurSolver::solve_schur_pcg_scaled(
         // Convert Wb_sc (D^{1/2} H_zz^{-1} H_zb) -> Wb = D^{1/2} * Wb_sc = H_zz^{-1} H_zb
         for (int j = 0; j < p; ++j) {
             for (int i = 0; i < Q; ++i) {
-                Wb_out[static_cast<std::size_t>(i) + static_cast<std::size_t>(Q) * static_cast<std::size_t>(j)] *= sd[i];
+                const std::size_t idx = static_cast<std::size_t>(i) + static_cast<std::size_t>(Q) * static_cast<std::size_t>(j);
+                Wb_out[idx] *= sd[i];
+                if (!std::isfinite(Wb_out[idx])) return false;
             }
         }
     }

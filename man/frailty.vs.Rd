@@ -39,7 +39,9 @@ HL (\eqn{\tau = 2} corresponds to LASSO; \eqn{\tau < 2} gives Ridge-type shrinka
 (required when \code{penalty = "HL"}; not used for LASSO or SCAD). Because
 \code{tun2} enters the HL penalty as \eqn{8\tau\beta^2/\mathrm{tun2}}, larger
 \code{tun2} corresponds to weaker regularization.}
-  \item{varfixed}{Logical; if \code{TRUE} (\code{FALSE}), frailty variance parameters are fixed (estimated).}
+  \item{varfixed}{Logical; if \code{TRUE} (\code{FALSE}), frailty variance parameters are fixed (estimated).
+Note that \code{varfixed = TRUE} is not supported for correlated two-component models
+(\code{alpha} of length \code{3}).}
   \item{varinit}{Starting value for frailty variance when \code{alpha} is \code{NULL} (default \code{0.1}).}
   \item{x}{An object of class \code{"frailty.vs"} or \code{"summary.frailty.vs"}.}
   \item{object}{An object of class \code{"frailty.vs"}.}
@@ -56,12 +58,12 @@ by \eqn{n} in \eqn{h_v}, the HL penalty divides by \eqn{n} so \eqn{n W_L} cancel
 to unit scale \eqn{-\sum_j p_{\gamma,w}(|\beta_j|)} (Ha, Jeong and Lee, 2017, Eq. 7.8).
 
 Both uncorrelated/1-RE models and correlated two-component models
-(\code{lognorm2.GCV}) report the H-likelihood BIC
+report the H-likelihood BIC
 \eqn{-2 p_v(h_p) + e(\gamma, w)\log(n)} (Eq. 7.13) rather than classical GCV.
-Note on monograph errata (\code{ERR-VS-02}): on \code{kidney} with SCAD, the
+Note on monograph errata: on \code{kidney} with SCAD, the
 minimum BIC on a fine grid occurs at \code{tun1 = 0.075} (\code{369.04658}) rather
 than \code{0.078} (\code{369.12107}). See \code{system.file("ERRATA.md", package = "frailtynew3")}
-for full Chapter 7 errata (\code{ERR-VS-01..08}).
+for Chapter 7 monograph errata.
 }
 \value{
 An object of class \code{"frailty.vs"} (a named list) containing:
@@ -73,13 +75,20 @@ An object of class \code{"frailty.vs"} (a named list) containing:
 \item{BIC}{Minimum H-likelihood BIC (Eq. 7.13) achieved on the tuning grid (computed for both uncorrelated and correlated two-component models).}
 \item{repetition}{Iteration count for the selected tuning parameter.}
 \item{convergence}{Integer convergence indicator (\code{1} for converged).}
-\item{res1}{Internal preprocessed data and compressed risk-set list returned by
-\code{fhl_make_data} (containing sorted event times, design matrices, censoring
-indicators, and risk-set indices; not a tuning-grid summary matrix).}
+\item{res1}{Internal preprocessed data and compressed risk-set list containing sorted event
+times, design matrices, censoring indicators, and risk-set indices (not a tuning-grid summary matrix).}
 \item{model}{Character frailty distribution label (\code{"lognorm"}).}
 \item{penalty}{Normalized penalty label (\code{"lasso"}, \code{"scad"}, or \code{"hl"}).}
 \item{formula}{Model formula supplied to \code{frailty.vs}.}
 \item{FixCoef}{Two-column matrix of estimated fixed effects and standard errors with predictor row names.}
+
+\code{summary.frailty.vs} returns an object of class \code{"summary.frailty.vs"}
+containing the model metadata, fixed-effect table (\code{FixCoef}), dispersion
+estimates (\code{alpha}), selected tuning parameter(s), \code{BIC}, number of
+selected predictors (\code{n_selected}, \code{n_total}), and summary statistics
+for the random effects (\code{v_summary}).
+\code{print.frailty.vs} and \code{print.summary.frailty.vs} print concise
+summaries and return \code{x} invisibly.
 }
 \references{
 Ha, I. D., Pan, J., Oh, S. and Lee, Y. (2014). Penalized variable selection for

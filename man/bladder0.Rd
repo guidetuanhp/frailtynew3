@@ -13,7 +13,7 @@ the first recurrence.
 \format{
   A data frame with 410 observations on the following 5 variables.
   \describe{
-    \item{\code{Center}}{Institution number of 24 centers}
+    \item{\code{Center}}{Institution number of 21 centers}
     \item{\code{Surtime}}{Time to the first recurrence from randomization}
     \item{\code{Status}}{Censoring indicator(1=recurrence, 0=no event)}
     \item{\code{Chemo}}{Treatment indicator representing chemotherapy(0=No, 1=Yes)}

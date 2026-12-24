@@ -2,10 +2,14 @@
 # Public Cox Frailty API, Data Preparation, Formatter & Lifecycle
 # ==============================================================================
 
+fhl_is_verbose <- function() {
+  isTRUE(getOption("frailtyHL.verbose", FALSE))
+}
+
 frailtyHL <- function(
   formula, data, weights, subset, na.action, RandDist = "Normal",
   mord = 0, dord = 1, Maxiter = 200, convergence = 10^-6, varfixed = FALSE,
-  varinit = c(0.16300000000000001), varnonneg = FALSE,
+  varinit = c(0.163), varnonneg = FALSE,
   exact.deriv = getOption("frailtyHL.exact.deriv", FALSE)
 ) {
   fhl_validate_frailtyhl_args(
@@ -90,19 +94,19 @@ summary.frailtyHL <- function(object, conf.int = 0.95, ...) {
       conf.int <= 0 || conf.int >= 1) {
     stop("'conf.int' must be a single finite number strictly between 0 and 1")
   }
-  ans <- list(0)
-  names(ans)[1] <- "Model"
-  if (object$Model == "Cox model") {
-    ans$Model <- "Results from the Cox model"
-  }
-  if (object$Model == "gamma frailty model") {
-    ans$Model <- "Results from the gamma frailty model"
-  }
-  if (object$Model == "log-normal frailty model") {
-    ans$Model <- "Results from the log-normal frailty model"
-  }
-  if (object$Model == "log-normal frailty model with AR(1)") {
-    ans$Model <- "Results from the log-normal frailty model with AR(1)"
+  ans <- list()
+  ans$Model <- if (identical(object$Model, "Cox model")) {
+    "Results from the Cox model"
+  } else if (identical(object$Model, "gamma frailty model")) {
+    "Results from the gamma frailty model"
+  } else if (identical(object$Model, "log-normal frailty model")) {
+    "Results from the log-normal frailty model"
+  } else if (identical(object$Model, "log-normal frailty model with AR(1)")) {
+    "Results from the log-normal frailty model with AR(1)"
+  } else if (is.character(object$Model) && length(object$Model) == 1L && nzchar(object$Model)) {
+    paste("Results from the", object$Model)
+  } else {
+    "Results from the frailtyHL model"
   }
   ans$formula <- object$formula
   if (!is.null(object$Method)) {
@@ -110,7 +114,8 @@ summary.frailtyHL <- function(object, conf.int = 0.95, ...) {
   }
   ans$FixCoef <- object$FixCoef
   z_crit <- qnorm((1 + conf.int) / 2)
-  ci_cols <- paste0(c("lower .", "upper ."), round(100 * conf.int, 2))
+  ci_lbl <- sub("^0\\.", ".", format(round(conf.int, 6), nsmall = 2L, trim = TRUE, scientific = FALSE))
+  ci_cols <- paste0(c("lower ", "upper "), ci_lbl)
   if (!is.null(object$FixCoef) && NROW(object$FixCoef) > 0L) {
     b_hat <- as.numeric(object$FixCoef[, "Estimate"])
     se_b <- as.numeric(object$FixCoef[, "Std. Error"])
@@ -173,7 +178,7 @@ summary.frailtyHL <- function(object, conf.int = 0.95, ...) {
 print.frailtyHL <- function(x, ...) {
   if (!is.null(x$Model)) cat(x$Model, "\n", sep = "")
   if (!is.null(x$formula)) {
-    cat("Formula: ", paste(deparse(x$formula), collapse = " "), "\n", sep = "")
+    cat("Formula: ", deparse1(x$formula), "\n", sep = "")
   }
   if (!is.null(x$Method)) {
     cat("Method : ", x$Method, "\n", sep = "")
@@ -205,13 +210,26 @@ print.frailtyHL <- function(x, ...) {
     cat("\nAIC:\n")
     print(x$aic, digits = 5)
   }
-  if (!is.null(x$frailty) && NROW(x$frailty) > 0L) {
-    cat("\nIndividual frailties:\n")
-    print(x$frailty, digits = 4)
-  }
   if (!is.null(x$conf.int) && NROW(x$conf.int) > 0L) {
     cat("\nHazard ratios:\n")
     print(x$conf.int, digits = 4)
+  }
+  if (!is.null(x$frailty) && NROW(x$frailty) > 0L) {
+    ev <- as.numeric(x$frailty[, "exp(v)"])
+    ev_fin <- ev[is.finite(ev)]
+    cat(sprintf("\nIndividual frailties (exp(v), %d levels):\n", NROW(x$frailty)))
+    if (length(ev_fin) > 0L) {
+      f_sum <- c(
+        Min.   = min(ev_fin),
+        Median = stats::median(ev_fin),
+        Mean   = mean(ev_fin),
+        SD     = if (length(ev_fin) > 1L) stats::sd(ev_fin) else NA_real_,
+        Max.   = max(ev_fin)
+      )
+      print(round(f_sum, digits = 4))
+    } else {
+      cat("  (no finite frailty estimates)\n")
+    }
   }
   invisible(x)
 }
@@ -235,7 +253,7 @@ fhl_validate_frailtyhl_args <- function(
       stop("Correlated random effects are not currently allowed in the HGLM routines")
     }
     if (cc == -1) {
-      stop("You do not need to specify '-1' for no intercept it is done be default")
+      stop("You do not need to specify '-1' for no intercept; it is done by default")
     }
   }
   if (!is.character(RandDist) || length(RandDist) != 1L || is.na(RandDist) ||
@@ -344,6 +362,13 @@ fhl_prepare_cox_data <- function(mc, formula, caller_env, varinit) {
     }
     paste0(namesRE[r], ":", lbl)
   }), use.names = FALSE)
+  ar1_namesV <- if (length(FL$Subject) == 1L) {
+    fac1 <- FL$Subject[[1L]]
+    obs_in_cl <- stats::ave(seq_along(fac1), fac1, FUN = seq_along)
+    paste0(namesRE[1L], ":", as.character(fac1), "[", obs_in_cl, "]")
+  } else {
+    character(0L)
+  }
   FL <- NULL
   n <- nrow(x)
   nrand <- length(z)
@@ -380,6 +405,7 @@ fhl_prepare_cox_data <- function(mc, formula, caller_env, varinit) {
     n = n, p = p, q = q, nrand = nrand,
     x = x, z = z, y = y, del = del, Mi = Mi, idx2 = idx2, t2 = t2, di = di,
     beta_h = beta_h, v_h = v_h, alpha_h = alpha_h, ar1_seq = ar1_seq,
+    sort_order = o_sort, ar1_namesV = ar1_namesV,
     namesX = namesX, namesRE = namesRE, namesV = namesV, censor = censor,
     strata = strata_vec,
     baseline_meta = attr(res1, "baseline_meta")
@@ -478,68 +504,51 @@ fhl_compute_cox_baseline <- function(prep, beta_h, v_h, RandDist) {
 }
 
 fhl_print_model_header <- function(varfixed, alpha_init, RandDist, censor, n, formula, mord, dord, strata = NULL) {
-  result <- list(0)
-  names(result)[1] <- "Model"
+  verbose <- fhl_is_verbose()
+  result <- list()
   if (isTRUE(varfixed) && all(abs(alpha_init) <= 0)) {
-    print("Results from the Cox model")
+    if (verbose) print("Results from the Cox model")
     result$Model <- "Cox model"
   } else {
     if (RandDist == "Gamma") {
-      print("Results from the gamma frailty model")
+      if (verbose) print("Results from the gamma frailty model")
       result$Model <- "gamma frailty model"
     }
     if (RandDist == "Normal") {
-      print("Results from the log-normal frailty model")
+      if (verbose) print("Results from the log-normal frailty model")
       result$Model <- "log-normal frailty model"
     }
     if (RandDist == "AR1") {
-      print("Results from the log-normal frailty model with AR(1)")
+      if (verbose) print("Results from the log-normal frailty model with AR(1)")
       result$Model <- "log-normal frailty model with AR(1)"
     }
   }
   nevent <- sum(censor)
-  print("Number of data : ")
-  print(n)
-  print("Number of event : ")
-  print(nevent)
-  if (!is.null(strata) && nlevels(strata) > 1L) {
-    print("Number of strata : ")
-    print(nlevels(strata))
+  if (verbose) {
+    print("Number of data : ")
+    print(n)
+    print("Number of event : ")
+    print(nevent)
+    if (!is.null(strata) && nlevels(strata) > 1L) {
+      print("Number of strata : ")
+      print(nlevels(strata))
+    }
+    print("Model for conditional hazard : ")
+    cat(deparse1(formula), "\n", sep = "")
   }
-  print("Model for conditional hazard : ")
   result$formula <- formula
-  print(formula)
-  if (mord == 0 && dord == 0) {
-    print("Method : HL(0,0)")
-    result$Method <- "HL(0,0)"
+  result$Method <- sprintf("HL(%d,%d)", as.integer(mord), as.integer(dord))
+  if (verbose) {
+    print(paste0("Method : ", result$Method))
+    print("Estimates from the mean model")
   }
-  if (mord == 0 && dord == 1) {
-    print("Method : HL(0,1)")
-    result$Method <- "HL(0,1)"
-  }
-  if (mord == 0 && dord == 2) {
-    print("Method : HL(0,2)")
-    result$Method <- "HL(0,2)"
-  }
-  if (mord == 1 && dord == 0) {
-    print("Method : HL(1,0)")
-    result$Method <- "HL(1,0)"
-  }
-  if (mord == 1 && dord == 1) {
-    print("Method : HL(1,1)")
-    result$Method <- "HL(1,1)"
-  }
-  if (mord == 1 && dord == 2) {
-    print("Method : HL(1,2)")
-    result$Method <- "HL(1,2)"
-  }
-  print("Estimates from the mean model")
   result
 }
 
 fhl_format_cox_result <- function(
   fit_c, prep, formula, RandDist, mord, dord, varfixed, varinit, convergence
 ) {
+  verbose <- fhl_is_verbose()
   res2 <- fit_c[[1L]]
   res3 <- fit_c[[2L]]
   print_i <- fit_c[[3L]]
@@ -555,13 +564,13 @@ fhl_format_cox_result <- function(
 
   converged_flag <- is.finite(print_err) && (print_err < convergence)
   names(print_i) <- "iteration : "
-  print(print_i)
   names(print_err) <- "convergence : "
-  print(print_err)
-  if (converged_flag) {
-    print("converged")
-  } else {
-    print("did not converge")
+  if (verbose) {
+    print(print_i)
+    print(print_err)
+    print(if (converged_flag) "converged" else "did not converge")
+  }
+  if (!converged_flag) {
     warning(sprintf(
       "frailtyHL did not converge within %d iterations (final error = %s)",
       as.integer(print_i), format(print_err, digits = 4)
@@ -578,9 +587,11 @@ fhl_format_cox_result <- function(
   colnames(beta_coeff) <- c("Estimate", "Std. Error", "t-value", "p-value")
   rownames(beta_coeff) <- prep$namesX
   result$FixCoef <- beta_coeff
-  print(beta_coeff, 4)
+  if (verbose) {
+    print(beta_coeff, 4)
+    print("Estimates from the dispersion model")
+  }
 
-  print("Estimates from the dispersion model")
   se_alpha_h <- res3[[1L]]
   hlike <- -2 * res3[[2L]]
   p1 <- -2 * res3[[3L]]
@@ -590,26 +601,32 @@ fhl_format_cox_result <- function(
   p4 <- p3 - (p1 - p2)
   df1 <- res3[[7L]]
 
+  alpha_h <- as.numeric(alpha_h)
   for (i in seq_len(prep$nrand)) {
-    if (alpha_h[i] < 1.0000000000000001e-05) {
+    if (is.finite(alpha_h[i]) && alpha_h[i] < 1e-5) {
       alpha_h[i] <- 0
     }
+  }
+  se_alpha_num <- if (is.character(se_alpha_h)) {
+    rep(NA_real_, length(alpha_h))
+  } else {
+    as.numeric(se_alpha_h)
   }
   if (RandDist == "AR1") {
     lam_coeff <- cbind(alpha_h)
     colnames(lam_coeff) <- "Estimate"
   } else {
-    lam_coeff <- cbind(alpha_h, se_alpha_h)
+    lam_coeff <- cbind(alpha_h, se_alpha_num)
     colnames(lam_coeff) <- c("Estimate", "Std. Error")
   }
   rownames(lam_coeff) <- prep$namesRE
-  print(lam_coeff, 4)
+  if (verbose) print(lam_coeff, 4)
   result$RandCoef <- lam_coeff
   if (RandDist == "Gamma" && dord == 2L && !isTRUE(varfixed) &&
-      (!converged_flag || any(!is.finite(se_alpha_h)))) {
+      (!converged_flag || any(!is.finite(se_alpha_num)))) {
     warning(
       "Gamma frailty with dord = 2 ",
-      if (any(!is.finite(se_alpha_h))) {
+      if (any(!is.finite(se_alpha_num))) {
         "encountered a non-concave dispersion Hessian (NA dispersion SE)"
       } else {
         "did not converge"
@@ -617,8 +634,9 @@ fhl_format_cox_result <- function(
       "; consider dord = 1 (HL(0,1) or HL(1,1)) for sparse-cluster or boundary datasets"
     )
   }
-  result$rho <- if (RandDist == "AR1") rho_h else 0
-  if (RandDist == "AR1") {
+  is_cox_limit <- isTRUE(varfixed) && all(abs(prep$alpha_h) <= 0)
+  result$rho <- if (RandDist == "AR1" && !is_cox_limit) rho_h else 0
+  if (RandDist == "AR1" && !is_cox_limit && verbose) {
     rho_coeff <- cbind(rho_h)
     print("Estimates for rho in the AR(1) model")
     print(rho_coeff, 4)
@@ -643,10 +661,9 @@ fhl_format_cox_result <- function(
   result$iter <- print_i
   result$convergence <- if (converged_flag) "converged" else "did not converge"
   names(result$convergence) <- "convergence : "
-  print(like_value, 5)
+  if (verbose) print(like_value, 5)
 
   caic <- p0 + 2 * df1
-  is_cox_limit <- isTRUE(varfixed) && all(abs(prep$alpha_h) <= 0)
   if (is_cox_limit) {
     n_lam <- 0L
     maic <- hlike + 2 * nrow(beta_coeff)
@@ -662,11 +679,28 @@ fhl_format_cox_result <- function(
   }
   aic <- cbind(caic, maic, raic)
   colnames(aic) <- c("cAIC", "pAIC", "rAIC")
-  print(aic, 5)
+  if (verbose) print(aic, 5)
 
   result$aic <- aic
+  result$baseline <- fhl_compute_cox_baseline(prep, beta_h, v_h, RandDist)
+
+  if (identical(RandDist, "AR1") && !is.null(prep$sort_order) && length(v_h) == length(prep$sort_order)) {
+    inv_o <- order(prep$sort_order)
+    if (is.matrix(v_h)) {
+      v_h <- v_h[inv_o, , drop = FALSE]
+    } else {
+      v_h <- v_h[inv_o]
+    }
+    if (!is.null(Hinv) && is.matrix(Hinv) && nrow(Hinv) == prep$p + length(inv_o) &&
+        ncol(Hinv) == prep$p + length(inv_o)) {
+      idx_perm <- c(seq_len(prep$p), prep$p + inv_o)
+      Hinv <- Hinv[idx_perm, idx_perm, drop = FALSE]
+    }
+  }
   if (length(v_h) > 0L) {
-    v_names <- if (length(prep$namesV) == length(v_h)) {
+    v_names <- if (identical(RandDist, "AR1") && length(prep$ar1_namesV) == length(v_h)) {
+      prep$ar1_namesV
+    } else if (length(prep$namesV) == length(v_h)) {
       prep$namesV
     } else {
       paste0(prep$namesRE[1L], ":", seq_len(length(v_h)))
@@ -681,7 +715,6 @@ fhl_format_cox_result <- function(
   result$Hinv <- Hinv
   result$p <- prep$p
   result$q <- prep$q
-  result$baseline <- fhl_compute_cox_baseline(prep, beta_h, v_h, RandDist)
   if (!is.null(prep$strata)) {
     result$nstrata <- nlevels(prep$strata)
     result$strata_levels <- levels(prep$strata)

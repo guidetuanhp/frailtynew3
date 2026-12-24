@@ -5,11 +5,17 @@ CmpRsk <- function(time, index) {
   if (!is.numeric(time) || !is.numeric(index) || length(time) < 1L || length(time) != length(index)) {
     stop("Invalid time or index")
   }
-  if (any(!is.finite(time)) || any(time < 0)) stop("Invalid time")
-  if (any(!is.finite(index)) || any(index < 0) || !any(index > 0) || any(index != floor(index))) {
+  if (any(is.nan(time)) || any(is.infinite(time))) stop("Invalid time")
+  if (any(is.nan(index)) || any(is.infinite(index))) stop("Invalid index")
+  ok_t <- !is.na(time)
+  ok_i <- !is.na(index)
+  if (!any(ok_t & ok_i)) stop("Invalid time or index")
+  if (any(time[ok_t] < 0)) stop("Invalid time")
+  idx_ok <- index[ok_i]
+  if (any(idx_ok < 0) || !any(idx_ok > 0) || any(idx_ok != floor(idx_ok))) {
     stop("Invalid index")
   }
-  u_idx <- sort(unique(index))
+  u_idx <- sort(unique(idx_ok))
   pos_idx <- u_idx[u_idx > 0]
   if (length(pos_idx) < 1L || !identical(as.integer(pos_idx), seq_len(max(as.integer(pos_idx))))) {
     stop("Invalid index")
@@ -17,6 +23,38 @@ CmpRsk <- function(time, index) {
   temp <- cbind(time, index)
   class(temp) <- "CmpRsk"
   temp
+}
+
+fhl_normalize_cluster_calls <- function(formula) {
+  rewrite_ast <- function(expr) {
+    if (is.null(expr) || is.symbol(expr) || !is.language(expr)) {
+      return(expr)
+    }
+    if (is.call(expr)) {
+      head_expr <- expr[[1L]]
+      while (is.call(head_expr) && length(head_expr) == 2L && identical(head_expr[[1L]], as.name("("))) {
+        head_expr <- head_expr[[2L]]
+      }
+      if (is.call(head_expr) && length(head_expr) == 3L &&
+          is.symbol(head_expr[[1L]]) &&
+          (identical(as.character(head_expr[[1L]]), "::") ||
+           identical(as.character(head_expr[[1L]]), ":::")) &&
+          is.symbol(head_expr[[2L]]) && is.symbol(head_expr[[3L]]) &&
+          identical(as.character(head_expr[[2L]]), "survival") &&
+          identical(as.character(head_expr[[3L]]), "cluster")) {
+        expr[[1L]] <- as.name("cluster")
+      }
+      if (length(expr) >= 2L) {
+        for (k in 2L:length(expr)) {
+          expr[[k]] <- rewrite_ast(expr[[k]])
+        }
+      }
+    }
+    expr
+  }
+  out <- rewrite_ast(formula)
+  environment(out) <- environment(formula)
+  out
 }
 
 hlike.frailty <- function(
@@ -71,10 +109,18 @@ hlike.frailty <- function(
     stop("'failcode' is only applicable when 'subHazard = TRUE'")
   }
   fhl_check_no_special_calls(formula, specials = "strata", fn_name = "hlike.frailty()")
-  mf <- model.frame(formula, data)
+  formula_norm <- fhl_normalize_cluster_calls(formula)
+  form_env <- environment(formula_norm)
+  if (is.environment(form_env) &&
+      !exists("cluster", envir = form_env, mode = "function", inherits = TRUE)) {
+    form_env <- new.env(parent = form_env)
+    form_env$cluster <- survival::cluster
+    environment(formula_norm) <- form_env
+  }
+  mf <- model.frame(formula_norm, data)
   if (length(model.offset(mf)) > 0L) stop("'offset()' terms are not supported in hlike.frailty")
   if (length(model.weights(mf)) > 0L) stop("'weights' argument is not supported in hlike.frailty")
-  mt_sp <- terms(formula, specials = "strata", data = mf)
+  mt_sp <- terms(formula_norm, specials = "strata", data = mf)
   if (!is.null(attr(mt_sp, "specials")$strata)) {
     stop("'strata()' terms are not supported in hlike.frailty().")
   }
@@ -159,7 +205,9 @@ hlike.frailty <- function(
   } else {
     type_codes <- seq_len(m)
   }
-  if (!all(c("beta", "theta", "v") %in% names(inits))) stop("Invalid initial values")
+  if (missing(inits) || !is.list(inits) || !all(c("beta", "theta", "v") %in% names(inits))) {
+    stop("'inits' must be a named list containing 'beta', 'theta', and 'v'")
+  }
   if (any(!is.finite(as.double(inits$beta))) || any(!is.finite(as.double(inits$theta))) ||
       any(!is.finite(as.double(inits$v)))) {
     stop("Initial values in 'inits' must be finite")
@@ -283,7 +331,14 @@ hlike.frailty <- function(
         control = ctrl_cox, weights = NULL,
         method = "breslow", rownames = NULL, resid = FALSE
       )
-      I_k <- solve(cf$var)
+      I_k <- tryCatch(solve(cf$var), error = function(e) NULL)
+      if (is.null(I_k) || any(!is.finite(I_k))) {
+        warning(sprintf(
+          "Null Cox model variance matrix for event type %d is singular; loglik.noFrailty and theta.pvalue set to NA",
+          k
+        ))
+        return(NA_real_)
+      }
       as.numeric(cf$loglik[2L]) -
         0.5 * as.numeric(determinant(I_k / (2 * pi), logarithm = TRUE)$modulus)
     }, numeric(1L)))
@@ -313,8 +368,10 @@ hlike.frailty <- function(
     converge = converge, iterations = i, call = match.call()
   )
   class(out) <- "hlike"
-  print(out$beta); cat("\n"); print(out$theta)
-  cat("\n", ifelse(out$converge == 1, "Successfully Converged", "Failed to Converge"), "\n")
+  if (fhl_is_verbose()) {
+    print(out$beta); cat("\n"); print(out$theta)
+    cat("\n", ifelse(out$converge == 1, "Successfully Converged", "Failed to Converge"), "\n")
+  }
   if (out$converge != 1) {
     warning(sprintf("hlike.frailty did not converge within MAX.ITER = %d (converge = %d)",
                     as.integer(MAX.ITER), as.integer(out$converge)))
@@ -322,14 +379,95 @@ hlike.frailty <- function(
   out
 }
 
-print.hlike <- function(x, ...) {
-  print(x$beta); cat("\n"); print(x$theta)
-  cat("\n", ifelse(x$converge == 1, "Successfully Converged", "Failed to Converge"), "\n")
+print.hlike <- function(x, digits = 4L, ...) {
+  cat("Competing-Risks Frailty Model (H-Likelihood)\n")
+  if (!is.null(x$call)) {
+    cat("Call: ", deparse1(x$call), "\n", sep = "")
+  }
+  st <- if (isTRUE(x$converge == 1)) "Successfully Converged" else "Failed to Converge"
+  if (!is.null(x$iterations)) {
+    cat("Iterations: ", as.integer(x$iterations), " (", st, ")\n", sep = "")
+  } else {
+    cat("Status: ", st, "\n", sep = "")
+  }
+  if (!is.null(x$beta)) {
+    cat("\nFixed effects:\n")
+    print(x$beta, digits = digits)
+  }
+  if (!is.null(x$theta)) {
+    cat("\nFrailty variance-covariance components:\n")
+    print(x$theta, digits = digits)
+  }
   invisible(x)
 }
 
 summary.hlike <- function(object, ...) {
-  print(object$beta); cat("\n"); print(object$theta)
-  cat("\n", ifelse(object$converge == 1, "Successfully Converged", "Failed to Converge"), "\n")
-  invisible(object)
+  v_vec <- if (!is.null(object$v)) as.numeric(object$v) else numeric(0L)
+  v_fin <- v_vec[is.finite(v_vec)]
+  v_sum <- if (length(v_fin) > 0L) {
+    c(
+      Min.   = min(v_fin),
+      Median = stats::median(v_fin),
+      Mean   = mean(v_fin),
+      SD     = if (length(v_fin) > 1L) stats::sd(v_fin) else NA_real_,
+      Max.   = max(v_fin)
+    )
+  } else {
+    NULL
+  }
+  ans <- list(
+    call           = object$call,
+    beta           = object$beta,
+    theta          = object$theta,
+    theta.pvalue   = object$theta.pvalue,
+    likelihood     = c(h1 = object$h1, hp = object$hp, Ahp = object$Ahp, s_bv = object$s_bv),
+    aic            = c(cAIC = object$cAIC, rAIC = object$rAIC, rAIC.sbv = object$rAIC.sbv),
+    converge       = object$converge,
+    iterations     = object$iterations,
+    n_obs          = if (!is.null(object$v)) NROW(object$v) else NA_integer_,
+    n_frailty_cols = if (!is.null(object$v)) NCOL(object$v) else NA_integer_,
+    v_summary      = v_sum
+  )
+  class(ans) <- "summary.hlike"
+  ans
+}
+
+print.summary.hlike <- function(x, digits = 4L, ...) {
+  cat("Competing-Risks Frailty Model (H-Likelihood)\n")
+  if (!is.null(x$call)) {
+    cat("Call: ", deparse1(x$call), "\n", sep = "")
+  }
+  st <- if (isTRUE(x$converge == 1)) "Successfully Converged" else "Failed to Converge"
+  if (!is.null(x$iterations)) {
+    cat("Iterations: ", as.integer(x$iterations), " (", st, ")\n", sep = "")
+  } else {
+    cat("Status: ", st, "\n", sep = "")
+  }
+  if (!is.null(x$beta)) {
+    cat("\nFixed effects:\n")
+    print(x$beta, digits = digits)
+  }
+  if (!is.null(x$theta)) {
+    cat("\nFrailty variance-covariance components:\n")
+    print(x$theta, digits = digits)
+  }
+  if (!is.null(x$theta.pvalue)) {
+    cat("Frailty LRT p-value: ", format.pval(x$theta.pvalue, digits = digits), "\n", sep = "")
+  }
+  if (!is.null(x$likelihood)) {
+    cat("\nLikelihood:\n")
+    print(x$likelihood, digits = max(digits, 5L))
+  }
+  if (!is.null(x$aic)) {
+    cat("\nAIC:\n")
+    print(x$aic, digits = max(digits, 5L))
+  }
+  if (!is.null(x$v_summary)) {
+    cat(sprintf(
+      "\nRandom effects (v, %d obs x %d col(s)):\n",
+      as.integer(x$n_obs), as.integer(x$n_frailty_cols)
+    ))
+    print(round(x$v_summary, digits = digits))
+  }
+  invisible(x)
 }

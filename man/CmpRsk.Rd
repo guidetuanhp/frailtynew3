@@ -20,3 +20,8 @@ An object of class \code{"CmpRsk"}, implemented as a two-column numeric matrix
 with columns \code{time} (observed event or censoring times) and \code{index}
 (competing event indicators).
 }
+\examples{
+data(test, package = "frailtynew3")
+resp <- CmpRsk(test$time, test$status)
+head(resp)
+}

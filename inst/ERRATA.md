@@ -140,8 +140,8 @@ derivatives and left-continuous Fine-Gray censoring weights:
 
 - **`ISS-M1-001` (`frailtyHL`, `exact.deriv`):** `RandDist = "Gamma", mord = 1`
   omits implicit `dQ/dbeta` in `ad1` when `exact.deriv = FALSE` (matching Section
-  4.3.1), and includes exact `dQ/dbeta` when `exact.deriv = TRUE` (planned default
-  `TRUE` in `v3.0.0`).
+  4.3.1), and includes exact `dQ/dbeta` when `exact.deriv = TRUE` (opt-in via
+  `exact.deriv = TRUE` or `options(frailtyHL.exact.deriv = TRUE)`).
 - **`ISS-M22-003` & `ISS-M22-005` part 2 (`hlike.frailty`, `exact.deriv`):**
   `exact.deriv = FALSE` preserves Appendix 6.7.2 fixed-`beta` and fixed-`A_j`
   dispersion derivatives; `exact.deriv = TRUE` solves `-H_p^{-1}(0, Q'_q v)^T`

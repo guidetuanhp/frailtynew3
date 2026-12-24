@@ -8,19 +8,21 @@
 
 namespace {
 
-inline const double *real_ptr_or_coerce(SEXP s) {
+inline const double *real_ptr_or_coerce(SEXP s, std::vector<double> &scratch) {
     if (TYPEOF(s) == REALSXP) return REAL(s);
     const R_xlen_t len = Rf_xlength(s);
-    double *out = reinterpret_cast<double *>(R_alloc(static_cast<std::size_t>(len), sizeof(double)));
+    scratch.resize(static_cast<std::size_t>(len));
+    if (len <= 0) return scratch.data();
+    double *out = scratch.data();
     if (TYPEOF(s) == INTSXP || TYPEOF(s) == LGLSXP) {
         const int *ip = INTEGER(s);
         for (R_xlen_t i = 0; i < len; ++i) {
             out[i] = (ip[i] == NA_INTEGER) ? NA_REAL : static_cast<double>(ip[i]);
         }
     } else {
-        SEXP s_r = PROTECT(Rf_coerceVector(s, REALSXP));
+        fhl::ProtectGuard pg;
+        SEXP s_r = pg.protect(Rf_coerceVector(s, REALSXP));
         std::memcpy(out, REAL(s_r), static_cast<std::size_t>(len) * sizeof(double));
-        UNPROTECT(1);
     }
     return out;
 }
@@ -35,8 +37,9 @@ inline bool all_finite(const double *arr, std::size_t len) noexcept {
 inline SEXP get_list_elt(SEXP list, const char *name) {
     if (Rf_isNull(list) || TYPEOF(list) != VECSXP) return R_NilValue;
     SEXP names = Rf_getAttrib(list, R_NamesSymbol);
-    if (Rf_isNull(names)) return R_NilValue;
+    if (Rf_isNull(names) || TYPEOF(names) != STRSXP) return R_NilValue;
     const int len = Rf_length(list);
+    if (Rf_length(names) < len) return R_NilValue;
     for (int i = 0; i < len; ++i) {
         if (std::strcmp(CHAR(STRING_ELT(names, i)), name) == 0) {
             return VECTOR_ELT(list, i);
@@ -49,16 +52,16 @@ inline bool is_sparse_z_item(SEXP s_zi) {
     return Rf_isS4(s_zi) && Rf_inherits(s_zi, "dgCMatrix");
 }
 
-void inspect_z_item_sexp(SEXP s_zi, int n_expected, int *q_out, std::size_t *nnz_out, int *kind_out) {
+void inspect_z_item_sexp(SEXP s_zi, int n_expected, int *q_out, std::size_t *nnz_out, int *kind_out, std::vector<double> &scratch) {
     if (is_sparse_z_item(s_zi)) {
         SEXP s_dim = R_do_slot(s_zi, Rf_install("Dim"));
         if (TYPEOF(s_dim) != INTSXP || Rf_length(s_dim) != 2) {
-            Rf_error("Invalid dgCMatrix Dim slot in Z");
+            fhl::throw_error("Invalid dgCMatrix Dim slot in Z");
         }
         const int nr = INTEGER(s_dim)[0];
         const int nc = INTEGER(s_dim)[1];
         if (nr != n_expected || nc < 0) {
-            Rf_error("Z block dimension (%d x %d) does not match n = %d", nr, nc, n_expected);
+            fhl::throw_error("Z block dimension (%d x %d) does not match n = %d", nr, nc, n_expected);
         }
         SEXP s_p = R_do_slot(s_zi, Rf_install("p"));
         SEXP s_i = R_do_slot(s_zi, Rf_install("i"));
@@ -66,28 +69,35 @@ void inspect_z_item_sexp(SEXP s_zi, int n_expected, int *q_out, std::size_t *nnz
         if (TYPEOF(s_p) != INTSXP || nc > INT_MAX - 1 ||
             static_cast<R_xlen_t>(Rf_xlength(s_p)) != static_cast<R_xlen_t>(nc) + 1 ||
             TYPEOF(s_i) != INTSXP || TYPEOF(s_x) != REALSXP) {
-            Rf_error("Invalid dgCMatrix slot types or lengths in Z");
+            fhl::throw_error("Invalid dgCMatrix slot types or lengths in Z");
         }
         const int *pp = INTEGER(s_p);
-        if (pp[0] != 0) Rf_error("Invalid dgCMatrix p[0] != 0 in Z");
+        if (pp[0] != 0) fhl::throw_error("Invalid dgCMatrix p[0] != 0 in Z");
         for (int c = 0; c < nc; ++c) {
             if (pp[c] == NA_INTEGER || pp[c + 1] == NA_INTEGER ||
                 pp[c + 1] < pp[c] || pp[c] < 0) {
-                Rf_error("Invalid dgCMatrix column pointer monotonicity in Z");
+                fhl::throw_error("Invalid dgCMatrix column pointer monotonicity in Z");
             }
         }
         const int nnz = pp[nc];
         if (Rf_length(s_i) < nnz || Rf_length(s_x) < nnz) {
-            Rf_error("Truncated dgCMatrix @i or @x slot in Z");
+            fhl::throw_error("Truncated dgCMatrix @i or @x slot in Z");
         }
         const int *ip = INTEGER(s_i);
         const double *xp = REAL(s_x);
-        for (int t = 0; t < nnz; ++t) {
-            if (ip[t] == NA_INTEGER || ip[t] < 0 || ip[t] >= n_expected) {
-                Rf_error("dgCMatrix row index %d out of range [0, %d)", ip[t], n_expected);
-            }
-            if (!R_FINITE(xp[t])) {
-                Rf_error("Non-finite value in dgCMatrix @x slot in Z");
+        for (int c = 0; c < nc; ++c) {
+            int prev_row = -1;
+            for (int t = pp[c]; t < pp[c + 1]; ++t) {
+                if (ip[t] == NA_INTEGER || ip[t] < 0 || ip[t] >= n_expected) {
+                    fhl::throw_error("dgCMatrix row index %d out of range [0, %d)", ip[t], n_expected);
+                }
+                if (ip[t] <= prev_row) {
+                    fhl::throw_error("dgCMatrix row indices must be strictly increasing within each column in Z");
+                }
+                prev_row = ip[t];
+                if (!R_FINITE(xp[t])) {
+                    fhl::throw_error("Non-finite value in dgCMatrix @x slot in Z");
+                }
             }
         }
         *q_out = nc;
@@ -100,12 +110,12 @@ void inspect_z_item_sexp(SEXP s_zi, int n_expected, int *q_out, std::size_t *nnz
     if (!Rf_isNull(s_grp) && Rf_isMatrix(s_zi) && Rf_nrows(s_zi) == 1) {
         const int nc = Rf_ncols(s_zi);
         if (nc < 0 || TYPEOF(s_grp) != INTSXP || Rf_length(s_grp) != n_expected) {
-            Rf_error("Invalid fhl_group placeholder dimension in Z");
+            fhl::throw_error("Invalid fhl_group placeholder dimension in Z");
         }
         const int *gp = INTEGER(s_grp);
         for (int r = 0; r < n_expected; ++r) {
             if (gp[r] == NA_INTEGER || gp[r] < 1 || gp[r] > nc) {
-                Rf_error("fhl_group index out of range [1, %d] at row %d", nc, r + 1);
+                fhl::throw_error("fhl_group index out of range [1, %d] at row %d", nc, r + 1);
             }
         }
         *q_out = nc;
@@ -115,21 +125,21 @@ void inspect_z_item_sexp(SEXP s_zi, int n_expected, int *q_out, std::size_t *nnz
     }
 
     if (!Rf_isMatrix(s_zi)) {
-        Rf_error("Each element of Z must be a matrix or dgCMatrix");
+        fhl::throw_error("Each element of Z must be a matrix or dgCMatrix");
     }
     const int nr = Rf_nrows(s_zi);
     const int nc = Rf_ncols(s_zi);
     if (nr != n_expected || nc < 0) {
-        Rf_error("Dense Z block dimension (%d x %d) does not match n = %d", nr, nc, n_expected);
+        fhl::throw_error("Dense Z block dimension (%d x %d) does not match n = %d", nr, nc, n_expected);
     }
-    const double *zp = real_ptr_or_coerce(s_zi);
+    const double *zp = real_ptr_or_coerce(s_zi, scratch);
     std::size_t nnz = 0;
     const std::size_t tot = fhl::checked_mul_size(
         static_cast<std::size_t>(nr), static_cast<std::size_t>(nc),
         "Dense Z dimension overflow in inspect_z_item");
     for (std::size_t k = 0; k < tot; ++k) {
         if (!R_FINITE(zp[k])) {
-            Rf_error("Non-finite value in dense Z matrix");
+            fhl::throw_error("Non-finite value in dense Z matrix");
         }
         if (zp[k] != 0.0) ++nnz;
     }
@@ -255,8 +265,8 @@ void nested_gram_core(
                 gx_col[j] = half_h * x_col[j] - cw * S_x[j];
             }
 
-            const int rstart = xz.row_ptr[r];
-            const int rend = xz.row_ptr[r + 1];
+            const int rstart = (Q > 0 && xz.row_ptr) ? xz.row_ptr[r] : 0;
+            const int rend = (Q > 0 && xz.row_ptr) ? xz.row_ptr[r + 1] : 0;
             if (rstart < rend) {
                 const double *rx_col = R_X + static_cast<std::size_t>(p) * static_cast<std::size_t>(ii);
                 for (int j = 0; j < p; ++j) {
@@ -314,29 +324,27 @@ void nested_gram_core(
             const int blocks_per_th = (n_blocks4 + nth - 1) / nth;
             const int strip = blocks_per_th * 4;
 
+            const int n_strips = nth;
             if (ws.strip_pool.size() < static_cast<std::size_t>(nth)) {
                 ws.strip_pool.resize(static_cast<std::size_t>(nth));
             }
             for (int tid = 0; tid < nth; ++tid) {
-                const int t_lo = tid * strip;
-                const int t_hi = std::min(t_lo + strip, Q);
-                const int len = std::max(0, t_hi - t_lo);
                 auto &sb = ws.strip_pool[static_cast<std::size_t>(tid)];
-                if (len > 0) {
-                    if (sb.S_loc.size() < static_cast<std::size_t>(len)) sb.S_loc.resize(static_cast<std::size_t>(len));
-                    std::fill_n(sb.S_loc.begin(), static_cast<std::size_t>(len), 0.0);
-                }
+                if (sb.S_loc.size() < static_cast<std::size_t>(strip)) sb.S_loc.resize(static_cast<std::size_t>(strip));
             }
 
             double *Mzz = ws.Mmat.data();
             FHL_OMP_PARALLEL(num_threads(nth) if (nth > 1))
             {
                 const int tid = omp_get_thread_num();
-                const int t_lo = tid * strip;
-                const int t_hi = std::min(t_lo + strip, Q);
-                const int len = t_hi - t_lo;
-                if (len > 0) {
-                    double *S_loc = ws.strip_pool[static_cast<std::size_t>(tid)].S_loc.data();
+                double *S_loc = ws.strip_pool[static_cast<std::size_t>(tid)].S_loc.data();
+                FHL_OMP_FOR_IN(schedule(static))
+                for (int st = 0; st < n_strips; ++st) {
+                    const int t_lo = st * strip;
+                    const int t_hi = std::min(t_lo + strip, Q);
+                    const int len = t_hi - t_lo;
+                    if (len <= 0) continue;
+                    std::fill_n(S_loc, static_cast<std::size_t>(len), 0.0);
                     Eigen::Map<Eigen::VectorXd> Sz_map(S_loc, len);
                     for (int ii = 0; ii < n; ++ii) {
                         const int r = risk.obs[ii] - 1;
@@ -422,8 +430,8 @@ void nested_gram_core(
                     }
                 }
             }
-            const int rstart = xz.row_ptr[r];
-            const int rend = xz.row_ptr[r + 1];
+            const int rstart = (Q > 0 && xz.row_ptr) ? xz.row_ptr[r] : 0;
+            const int rend = (Q > 0 && xz.row_ptr) ? xz.row_ptr[r + 1] : 0;
             for (int t = rstart; t < rend; ++t) {
                 const double zv = xz.row_val[t];
                 if (zv != 0.0) {
@@ -548,20 +556,43 @@ void nested_gram_core(
             }
         }
     } else {
+    const int n_strips = nth;
+    for (int tid = 0; tid < nth; ++tid) {
+        auto &sb = ws.strip_pool[static_cast<std::size_t>(tid)];
+        if (sb.S_loc.size() < static_cast<std::size_t>(strip)) sb.S_loc.resize(static_cast<std::size_t>(strip));
+        if (lev >= 1) {
+            if (sb.D_loc.size() < static_cast<std::size_t>(strip)) sb.D_loc.resize(static_cast<std::size_t>(strip));
+            if (sb.cr_loc.size() < static_cast<std::size_t>(strip)) sb.cr_loc.resize(static_cast<std::size_t>(strip));
+        } else if (use_x_gemm) {
+            const std::size_t cr_need = static_cast<std::size_t>(strip) * static_cast<std::size_t>(kGramTileN);
+            const std::size_t d_need = static_cast<std::size_t>(kGramTileN) * static_cast<std::size_t>(p);
+            if (sb.cr_loc.size() < cr_need) sb.cr_loc.resize(cr_need);
+            if (sb.D_loc.size() < d_need) sb.D_loc.resize(d_need);
+        }
+        if (lev == 2 && sb.E_loc.size() < static_cast<std::size_t>(strip)) sb.E_loc.resize(static_cast<std::size_t>(strip));
+        if (sb.nz_i.size() < static_cast<std::size_t>(k)) sb.nz_i.resize(static_cast<std::size_t>(k));
+        if (sb.nz_v.size() < static_cast<std::size_t>(k)) sb.nz_v.resize(static_cast<std::size_t>(k));
+    }
     FHL_OMP_PARALLEL(num_threads(nth) if (nth > 1))
     {
         const int tid = omp_get_thread_num();
-        const int t_lo = tid * strip;
-        const int t_hi = std::min(t_lo + strip, k);
-        const int len = t_hi - t_lo;
-        if (len > 0) {
-            auto &sb = ws.strip_pool[static_cast<std::size_t>(tid)];
-            double *S_loc = sb.S_loc.data();
-            double *D_loc = (lev >= 1 || use_x_gemm) ? sb.D_loc.data() : nullptr;
-            double *E_loc = (lev == 2) ? sb.E_loc.data() : nullptr;
-            double *cr_loc = (lev >= 1 || use_x_gemm) ? sb.cr_loc.data() : nullptr;
-            int *nz_i = sb.nz_i.data();
-            double *nz_v = sb.nz_v.data();
+        auto &sb = ws.strip_pool[static_cast<std::size_t>(tid)];
+        double *S_loc = sb.S_loc.data();
+        double *D_loc = (lev >= 1 || use_x_gemm) ? sb.D_loc.data() : nullptr;
+        double *E_loc = (lev == 2) ? sb.E_loc.data() : nullptr;
+        double *cr_loc = (lev >= 1 || use_x_gemm) ? sb.cr_loc.data() : nullptr;
+        int *nz_i = sb.nz_i.data();
+        double *nz_v = sb.nz_v.data();
+
+        FHL_OMP_FOR_IN(schedule(static))
+        for (int st = 0; st < n_strips; ++st) {
+            const int t_lo = st * strip;
+            const int t_hi = std::min(t_lo + strip, k);
+            const int len = t_hi - t_lo;
+            if (len <= 0) continue;
+            std::fill_n(S_loc, static_cast<std::size_t>(len), 0.0);
+            if (lev >= 1) std::fill_n(D_loc, static_cast<std::size_t>(len), 0.0);
+            if (lev == 2) std::fill_n(E_loc, static_cast<std::size_t>(len), 0.0);
 
             if (use_x_gemm) {
                 const int jx_lo = std::max(0, t_lo);
@@ -579,8 +610,8 @@ void nested_gram_core(
                             D_loc[static_cast<std::size_t>(bi) + static_cast<std::size_t>(b_len) * static_cast<std::size_t>(j)] =
                                 X[r + static_cast<std::size_t>(n) * static_cast<std::size_t>(j)];
                         }
-                        const int rstart = xz.row_ptr[r];
-                        const int rend = xz.row_ptr[r + 1];
+                        const int rstart = (Q > 0 && xz.row_ptr) ? xz.row_ptr[r] : 0;
+                        const int rend = (Q > 0 && xz.row_ptr) ? xz.row_ptr[r + 1] : 0;
                         if (cw != 0.0) {
                             for (int t = rstart; t < rend; ++t) {
                                 const double zv = xz.row_val[t];
@@ -621,8 +652,8 @@ void nested_gram_core(
                         }
                     }
                 }
-                const int rstart = xz.row_ptr[r];
-                const int rend = xz.row_ptr[r + 1];
+                const int rstart = (Q > 0 && xz.row_ptr) ? xz.row_ptr[r] : 0;
+                const int rend = (Q > 0 && xz.row_ptr) ? xz.row_ptr[r + 1] : 0;
                 for (int t = rstart; t < rend; ++t) {
                     const double zv = xz.row_val[t];
                     if (zv != 0.0) {
@@ -765,25 +796,35 @@ void build_backward_matrix(
     const int Q = xz.Q;
     const int k = p + Q;
     const double *X = xz.X;
-    if (k <= 0 || m <= 0) return;
+    if (k <= 0 || m <= 0 || risk.n < 0 || risk.m < 0 || risk.n != n) return;
 
     if (ws.risk_pool.size() < static_cast<std::size_t>(nth)) {
         ws.risk_pool.resize(static_cast<std::size_t>(nth));
     }
+    if (ws.strip_pool.size() < static_cast<std::size_t>(nth)) {
+        ws.strip_pool.resize(static_cast<std::size_t>(nth));
+    }
     for (int tid = 0; tid < nth; ++tid) {
         ws.risk_pool[static_cast<std::size_t>(tid)].ensure(m, n);
+        if (ws.strip_pool[static_cast<std::size_t>(tid)].S_loc.size() < static_cast<std::size_t>(std::max(1, n))) {
+            ws.strip_pool[static_cast<std::size_t>(tid)].S_loc.resize(static_cast<std::size_t>(std::max(1, n)));
+        }
     }
 
     FHL_OMP_PARALLEL(num_threads(nth) if (k >= 32 && nth > 1))
     {
         const int tid = omp_get_thread_num();
         fhl::RiskWorkspace &rws = ws.risk_pool[static_cast<std::size_t>(tid)];
-        double *col_buf = rws.buf.data();
+        double *col_buf = ws.strip_pool[static_cast<std::size_t>(tid)].S_loc.data();
 
         FHL_OMP_FOR_IN(schedule(static))
         for (int c = 0; c < k; ++c) {
             double *dst = out_mk + static_cast<std::size_t>(c) * static_cast<std::size_t>(m);
             if (c < p) {
+                if (!X) {
+                    std::fill_n(dst, m, 0.0);
+                    continue;
+                }
                 const double *x_col = X + static_cast<std::size_t>(c) * static_cast<std::size_t>(n);
                 for (int i = 0; i < n; ++i) col_buf[i] = w[i] * x_col[i];
                 fhl::risk_backward(risk, col_buf, dst, rws);
@@ -834,8 +875,8 @@ void accum_diag_lower(
                 }
             }
         }
-        const int rstart = xz.row_ptr[r];
-        const int rend = xz.row_ptr[r + 1];
+        const int rstart = (xz.Q > 0 && xz.row_ptr) ? xz.row_ptr[r] : 0;
+        const int rend = (xz.Q > 0 && xz.row_ptr) ? xz.row_ptr[r + 1] : 0;
         for (int t = rstart; t < rend; ++t) {
             const double zv = xz.row_val[t];
             if (zv != 0.0) {
@@ -1168,11 +1209,11 @@ void XZDesign::init_from_sexp(SEXP s_x, SEXP s_z_input, int n_expected) {
     X_own.resize(0, 0);
 
     if (!Rf_isNull(s_x)) {
-        if (!Rf_isMatrix(s_x)) Rf_error("X must be a numeric matrix");
+        if (!Rf_isMatrix(s_x)) fhl::throw_error("X must be a numeric matrix");
         const int nx = Rf_nrows(s_x);
         p = Rf_ncols(s_x);
         if (n < 0) n = nx;
-        if (nx != n) Rf_error("X row count (%d) does not match n (%d)", nx, n);
+        if (nx != n) fhl::throw_error("X row count (%d) does not match n (%d)", nx, n);
         if (p > 0) {
             if (TYPEOF(s_x) == REALSXP) {
                 X_ext = REAL(s_x);
@@ -1185,22 +1226,23 @@ void XZDesign::init_from_sexp(SEXP s_x, SEXP s_z_input, int n_expected) {
                     for (R_xlen_t i = 0; i < len; ++i) {
                         dst[i] = (ip[i] == NA_INTEGER) ? NA_REAL : static_cast<double>(ip[i]);
                     }
-                } else {
-                    SEXP s_r = PROTECT(Rf_coerceVector(s_x, REALSXP));
+                } else if (len > 0) {
+                    fhl::ProtectGuard pg;
+                    SEXP s_r = pg.protect(Rf_coerceVector(s_x, REALSXP));
                     std::memcpy(X_own.data(), REAL(s_r), static_cast<std::size_t>(len) * sizeof(double));
-                    UNPROTECT(1);
                 }
                 X_ext = X_own.data();
             }
         }
     }
-    if (n < 0) Rf_error("Unable to determine row count n in XZDesign::init_from_sexp");
+    if (n < 0) fhl::throw_error("Unable to determine row count n in XZDesign::init_from_sexp");
 
     const bool is_list = (TYPEOF(s_z_input) == VECSXP && !Rf_isS4(s_z_input));
     const int nrand = is_list ? Rf_length(s_z_input) : 1;
-    if (nrand <= 0) Rf_error("Z must contain at least one random-effect block");
+    if (nrand <= 0) fhl::throw_error("Z must contain at least one random-effect block");
 
     std::vector<int> kinds(static_cast<std::size_t>(nrand), 0);
+    std::vector<double> z_scratch;
     q_blocks.assign(static_cast<std::size_t>(nrand), 0);
     qcum.assign(static_cast<std::size_t>(nrand) + 1, 0);
 
@@ -1209,21 +1251,24 @@ void XZDesign::init_from_sexp(SEXP s_x, SEXP s_z_input, int n_expected) {
         SEXP s_zi = is_list ? VECTOR_ELT(s_z_input, i) : s_z_input;
         int qi = 0, kind = 0;
         std::size_t nnz_i = 0;
-        inspect_z_item_sexp(s_zi, n, &qi, &nnz_i, &kind);
+        inspect_z_item_sexp(s_zi, n, &qi, &nnz_i, &kind, z_scratch);
         kinds[static_cast<std::size_t>(i)] = kind;
         q_blocks[static_cast<std::size_t>(i)] = qi;
         if (static_cast<std::size_t>(qcum[static_cast<std::size_t>(i)]) + static_cast<std::size_t>(qi) >
             static_cast<std::size_t>(INT_MAX)) {
-            Rf_error("Total random-effect columns Q overflows int");
+            fhl::throw_error("Total random-effect columns Q overflows int");
         }
         qcum[static_cast<std::size_t>(i) + 1] = qcum[static_cast<std::size_t>(i)] + qi;
         if (total_nnz_sz + nnz_i > static_cast<std::size_t>(INT_MAX)) {
-            Rf_error("Total sparse Z nonzeros overflows int");
+            fhl::throw_error("Total sparse Z nonzeros overflows int");
         }
         total_nnz_sz += nnz_i;
     }
 
     Q = qcum[static_cast<std::size_t>(nrand)];
+    if (p > INT_MAX - Q) {
+        fhl::throw_error("Total design columns p + Q overflows int");
+    }
     const int nnz = static_cast<int>(total_nnz_sz);
 
     Z_csc.resize(n, Q);
@@ -1270,7 +1315,7 @@ void XZDesign::init_from_sexp(SEXP s_x, SEXP s_z_input, int n_expected) {
             }
             pos = cur;
         } else {
-            const double *zp = real_ptr_or_coerce(s_zi);
+            const double *zp = real_ptr_or_coerce(s_zi, z_scratch);
             for (int c = 0; c < qi; ++c) {
                 const double *z_col = zp + static_cast<std::size_t>(c) * static_cast<std::size_t>(n);
                 for (int r = 0; r < n; ++r) {
@@ -1429,8 +1474,8 @@ void gram0_zz_accum(
             const double h_sub = ws.h[static_cast<std::size_t>(r)] - scale * (c * W * W);
             if (h_sub == 0.0) continue;
             int count = 0;
-            const int rstart = xz.row_ptr[r];
-            const int rend = xz.row_ptr[r + 1];
+            const int rstart = (Q > 0 && xz.row_ptr) ? xz.row_ptr[r] : 0;
+            const int rend = (Q > 0 && xz.row_ptr) ? xz.row_ptr[r + 1] : 0;
             for (int t = rstart; t < rend; ++t) {
                 const double zv = xz.row_val[t];
                 if (zv != 0.0) {
@@ -1915,8 +1960,8 @@ void gram1_trace_batch(
                 if (xv != 0.0) { nz_idx[count] = j; nz_val[count] = xv; ++count; }
             }
         }
-        const int rstart = xz.row_ptr[r];
-        const int rend = xz.row_ptr[r + 1];
+        const int rstart = (xz.Q > 0 && xz.row_ptr) ? xz.row_ptr[r] : 0;
+        const int rend = (xz.Q > 0 && xz.row_ptr) ? xz.row_ptr[r + 1] : 0;
         for (int t = rstart; t < rend; ++t) {
             const double zv = xz.row_val[t];
             if (zv != 0.0) { nz_idx[count] = p + xz.col_idx[t]; nz_val[count] = zv; ++count; }
@@ -1966,18 +2011,24 @@ void gram1_trace_batch(
         ws.fP_row[static_cast<std::size_t>(r)] = s.to_double();
     }
 
-    const int nth_k = (K >= 4) ? std::min(K, fhl_omp_threads()) : 1;
+    const int nth_k = (K >= 4 && risk.n == n && risk.m == m && risk.n >= 0 && risk.m >= 0) ? std::min(K, fhl_omp_threads()) : 1;
     if (nth_k > 1) {
         const std::size_t kmd_len = checked_mul_size(static_cast<std::size_t>(nth_k), md_len, "gram1_trace_batch");
         if (ws.D.size() < kmd_len) ws.D.resize(kmd_len);
         if (ws.risk_pool.size() < static_cast<std::size_t>(nth_k)) ws.risk_pool.resize(static_cast<std::size_t>(nth_k));
-        for (int tid = 0; tid < nth_k; ++tid) ws.risk_pool[static_cast<std::size_t>(tid)].ensure(m, n);
+        if (ws.strip_pool.size() < static_cast<std::size_t>(nth_k)) ws.strip_pool.resize(static_cast<std::size_t>(nth_k));
+        for (int tid = 0; tid < nth_k; ++tid) {
+            ws.risk_pool[static_cast<std::size_t>(tid)].ensure(m, n);
+            if (ws.strip_pool[static_cast<std::size_t>(tid)].S_loc.size() < static_cast<std::size_t>(std::max(1, n))) {
+                ws.strip_pool[static_cast<std::size_t>(tid)].S_loc.resize(static_cast<std::size_t>(std::max(1, n)));
+            }
+        }
 
         FHL_OMP_PARALLEL(num_threads(nth_k))
         {
             const int tid = omp_get_thread_num();
             RiskWorkspace &rws = ws.risk_pool[static_cast<std::size_t>(tid)];
-            double *col_buf = rws.buf.data();
+            double *col_buf = ws.strip_pool[static_cast<std::size_t>(tid)].S_loc.data();
             double *Dk_ptr = ws.D.data() + static_cast<std::size_t>(tid) * md_len;
 
             FHL_OMP_FOR_IN(schedule(static))
@@ -1989,6 +2040,10 @@ void gram1_trace_batch(
                 for (int c = 0; c < d; ++c) {
                     double *dst = Dk_ptr + static_cast<std::size_t>(c) * static_cast<std::size_t>(m);
                     if (c < p) {
+                        if (!X) {
+                            std::fill_n(dst, m, 0.0);
+                            continue;
+                        }
                         const double *x_col = X + static_cast<std::size_t>(c) * static_cast<std::size_t>(n);
                         for (int i = 0; i < n; ++i) col_buf[i] = dwk[i] * x_col[i];
                         risk_backward(risk, col_buf, dst, rws);
@@ -2101,8 +2156,8 @@ double gram2_trace(
     auto compute_prow_bpb = [&](int r, double &bPb_out) {
         std::fill_n(p_row, d, 0.0);
         int count_z = 0;
-        const int rstart = xz.row_ptr[r];
-        const int rend = xz.row_ptr[r + 1];
+        const int rstart = (xz.Q > 0 && xz.row_ptr) ? xz.row_ptr[r] : 0;
+        const int rend = (xz.Q > 0 && xz.row_ptr) ? xz.row_ptr[r + 1] : 0;
         for (int t = rstart; t < rend; ++t) {
             const double zv = xz.row_val[t];
             if (zv != 0.0) { nz_idx[count_z] = xz.col_idx[t]; nz_val[count_z] = zv; ++count_z; }
@@ -2366,8 +2421,8 @@ void gram2_cross(
                     if (xv != 0.0) { nz_idx[count] = j; nz_val[count] = xv; ++count; }
                 }
             }
-            const int rstart = xz.row_ptr[r];
-            const int rend = xz.row_ptr[r + 1];
+            const int rstart = (Q > 0 && xz.row_ptr) ? xz.row_ptr[r] : 0;
+            const int rend = (Q > 0 && xz.row_ptr) ? xz.row_ptr[r + 1] : 0;
             for (int t = rstart; t < rend; ++t) {
                 const double zv = xz.row_val[t];
                 if (zv != 0.0) { nz_idx[count] = p + xz.col_idx[t]; nz_val[count] = zv; ++count; }
@@ -2490,6 +2545,7 @@ void build_x_blocks(
     const std::size_t mp_len = checked_mul_size(static_cast<std::size_t>(m), static_cast<std::size_t>(p), "build_x_blocks");
     if (ws.F.size() < mp_len) ws.F.resize(mp_len);
 
+    if (p <= 0 || !xz.X) return;
     for (int j = 0; j < p; ++j) {
         const double *xj = xz.X + static_cast<std::size_t>(j) * static_cast<std::size_t>(n);
         for (int r = 0; r < n; ++r) ws.col[static_cast<std::size_t>(r)] = expeta[r] * xj[r];
@@ -2571,7 +2627,7 @@ void add_x_border_trace_batch(
     GramWorkspace &ws
 ) {
     const int n = xz.n, p = xz.p, Q = xz.Q, m = risk.m;
-    if (p <= 0 || K <= 0 || n <= 0) return;
+    if (p <= 0 || K <= 0 || n <= 0 || !xz.X || !P_bb) return;
 
     const std::size_t np_len = checked_mul_size(static_cast<std::size_t>(n), static_cast<std::size_t>(p), "add_x_border_trace_batch");
     const std::size_t mp_len = checked_mul_size(static_cast<std::size_t>(m), static_cast<std::size_t>(p), "add_x_border_trace_batch");
@@ -2726,8 +2782,8 @@ void gram_apply_cols(
     if (Q > 0) {
         FHL_OMP_FOR(num_threads(nth_z) schedule(static) if (nth_z > 1))
         for (int r = 0; r < n; ++r) {
-            const int rstart = xz.row_ptr[r];
-            const int rend = xz.row_ptr[r + 1];
+            const int rstart = (Q > 0 && xz.row_ptr) ? xz.row_ptr[r] : 0;
+            const int rend = (Q > 0 && xz.row_ptr) ? xz.row_ptr[r + 1] : 0;
             for (int t = rstart; t < rend; ++t) {
                 const int cz = xz.col_idx[t];
                 const double zv = xz.row_val[t];
@@ -2752,7 +2808,7 @@ void gram_apply_cols(
         }
     }
 
-    const int nth = (ncols >= 4) ? std::min(ncols, fhl_omp_threads()) : 1;
+    const int nth = (ncols >= 4 && risk.n == n && risk.m == m && risk.n >= 0 && risk.m >= 0) ? std::min(ncols, fhl_omp_threads()) : 1;
     if (ws.risk_pool.size() < static_cast<std::size_t>(nth)) ws.risk_pool.resize(static_cast<std::size_t>(nth));
     if (ws.strip_pool.size() < static_cast<std::size_t>(nth)) ws.strip_pool.resize(static_cast<std::size_t>(nth));
     const std::size_t sm = static_cast<std::size_t>(std::max(1, m));
@@ -3205,6 +3261,7 @@ bool SchurSolver::lognormal_inverse_logdet(
 
     top_map.noalias() = -Si_map * BD_map;
     bot_map.noalias() = Dinv_map - BD_map.transpose() * top_map;
+    if (!top_map.allFinite() || !bot_map.allFinite()) return false;
 
     Eigen::Map<Eigen::MatrixXd> Hinv_map(Hinv_out, k, k);
     Hinv_map.topLeftCorner(p, p) = Si_map;
@@ -3302,7 +3359,7 @@ bool SchurSolver::schur_solve_step(
     std::copy_n(buf_sx_.data(), p, step_out);
     Eigen::Map<Eigen::VectorXd> sz_out(step_out + p, Q);
     sz_out.noalias() = uz_map - W_map * sx_map;
-    return true;
+    return sz_out.allFinite();
 }
 
 bool SchurSolver::scaled_eval(
@@ -3422,7 +3479,8 @@ bool SchurSolver::scaled_eval_winv(
             }
         }
         if (W_inv_in != nullptr && !logdet_W_out && !R_diag_out) {
-            std::copy_n(W_inv_in, qa2, W_inv);
+            if (!all_finite(W_inv_in, qa2)) ok = false;
+            else std::copy_n(W_inv_in, qa2, W_inv);
         } else {
             for (int b = 0; b < Q_act; ++b) {
                 const int cb = p + act[b];
@@ -3434,10 +3492,14 @@ bool SchurSolver::scaled_eval_winv(
                 }
             }
             if (W_inv_in != nullptr) {
-                std::copy_n(W_inv_in, qa2, W_inv);
-                if (logdet_W_out) {
-                    *logdet_W_out = logdet_spd(W, Q_act, 0, 0.0, 0, 0.0);
-                    if (!std::isfinite(*logdet_W_out)) ok = false;
+                if (!all_finite(W_inv_in, qa2)) {
+                    ok = false;
+                } else {
+                    std::copy_n(W_inv_in, qa2, W_inv);
+                    if (logdet_W_out) {
+                        *logdet_W_out = logdet_spd(W, Q_act, 0, 0.0, 0, 0.0);
+                        if (!std::isfinite(*logdet_W_out)) ok = false;
+                    }
                 }
             } else {
                 if (!check_spd_raw(W, Q_act)) {
@@ -3759,7 +3821,8 @@ double SchurSolver::logdet_spd(
     int has_lower, double lower_clip,
     int has_upper, double upper_clip
 ) {
-    if (n <= 0 || !M) return 0.0;
+    if (n <= 0) return 0.0;
+    if (!M) return NA_REAL;
     const std::size_t nn = checked_mul_size(static_cast<std::size_t>(n), static_cast<std::size_t>(n), "logdet_spd");
     if (!all_finite(M, nn)) return NA_REAL;
 
@@ -3787,12 +3850,14 @@ double SchurSolver::logdet_spd(
         double di = svals[i];
         if (has_lower && di < lower_clip) di = 1.0;
         if (has_upper && di > upper_clip) di = 1.0;
+        if (!std::isfinite(di) || di <= 0.0) return NA_REAL;
         sum_log += std::log(di);
     }
     return sum_log;
 }
 
 void SchurSolver::symm_left(int r, const double *A, const double *B, double *C, int nth) {
+    (void)nth;
     if (r <= 0 || !A || !B || !C) return;
     Eigen::Map<const Eigen::MatrixXd> A_mat(A, r, r);
     Eigen::Map<const Eigen::MatrixXd> B_mat(B, r, r);
@@ -3892,7 +3957,11 @@ bool SchurSolver::eval_exact_schur_inplace(
             logdet_S += std::log(dii);
         }
         logdet_S *= 2.0;
-        if (logdet_out) *logdet_out = logdet_zz + logdet_S;
+        if (logdet_out) {
+            const double ld_tot = logdet_zz + logdet_S;
+            if (!std::isfinite(ld_tot)) return false;
+            *logdet_out = ld_tot;
+        }
 
         Eigen::Map<Eigen::MatrixXd> Sinv_map(buf_Sinv_.data(), p, p);
         Sinv_map.setIdentity();
@@ -3900,17 +3969,23 @@ bool SchurSolver::eval_exact_schur_inplace(
         if (!all_finite(buf_Sinv_.data(), pp)) return false;
         if (S_inv_out) std::copy_n(buf_Sinv_.data(), pp, S_inv_out);
 
-        if (rhs_b && (step_b_out || step_z_out)) {
+        if ((rhs_b || rhs_z) && (step_b_out || step_z_out)) {
             ensure_vec(buf_rs_, static_cast<std::size_t>(p));
             ensure_vec(buf_sx_, static_cast<std::size_t>(p));
             Eigen::Map<Eigen::VectorXd> rs_map(buf_rs_.data(), p);
             Eigen::Map<Eigen::VectorXd> sb_map(step_b_out ? step_b_out : buf_sx_.data(), p);
-            rs_map = Eigen::Map<const Eigen::VectorXd>(rhs_b, p);
+            if (rhs_b) {
+                if (!all_finite(rhs_b, static_cast<std::size_t>(p))) return false;
+                rs_map = Eigen::Map<const Eigen::VectorXd>(rhs_b, p);
+            } else {
+                rs_map.setZero();
+            }
             if (rhs_z) {
                 Eigen::Map<const Eigen::VectorXd> uz_map(buf_Wu_.data() + static_cast<std::size_t>(Q) * static_cast<std::size_t>(p), Q);
                 rs_map.noalias() -= Hbz_map * uz_map;
             }
             sb_map.noalias() = Sinv_map * rs_map;
+            if (!sb_map.allFinite()) return false;
             if (step_z_out) {
                 Eigen::Map<Eigen::VectorXd> sz_map(step_z_out, Q);
                 if (rhs_z) {
@@ -3919,6 +3994,7 @@ bool SchurSolver::eval_exact_schur_inplace(
                 } else {
                     sz_map.noalias() = -(Wb_map * sb_map);
                 }
+                if (!sz_map.allFinite()) return false;
             }
         }
     } else {
@@ -4057,6 +4133,7 @@ static void rec_trmm_left_lowerT_16(const Eigen::Ref<const Eigen::MatrixXd> &L, 
 }
 
 bool SchurSolver::chol_inplace(Eigen::Ref<Eigen::MatrixXd> A) {
+    if (A.rows() != A.cols()) return false;
     const int n = static_cast<int>(A.rows());
     if (n <= 32) {
         Eigen::LLT<Eigen::Ref<Eigen::MatrixXd>> llt(A);
@@ -4150,6 +4227,11 @@ static void rec_ltl_inplace_impl(Eigen::Ref<Eigen::MatrixXd> A, double *tmp) {
 
 bool SchurSolver::invert_lower_chol_inplace(Eigen::MatrixXd &A, int Q, std::vector<double> &p1_buf) {
     if (Q <= 0) return true;
+    if (Q > A.rows() || Q > A.cols()) return false;
+    for (int j = 0; j < Q; ++j) {
+        const double d = A(j, j);
+        if (!std::isfinite(d) || d <= 0.0) return false;
+    }
     const std::size_t half = static_cast<std::size_t>(Q / 2 + 64);
     const std::size_t rec_need = std::max(half * half, static_cast<std::size_t>(48) * static_cast<std::size_t>(48) * 2);
     if (p1_buf.size() < rec_need) p1_buf.resize(rec_need);
@@ -4175,7 +4257,10 @@ bool SchurSolver::invert_lower_chol_inplace(Eigen::MatrixXd &A, int Q, std::vect
         }
     }
     for (int j = 0; j < Q; ++j) {
-        if (!std::isfinite(A(j, j))) return false;
+        const double *col = ap + static_cast<std::size_t>(j) * ld;
+        for (int i = 0; i < Q; ++i) {
+            if (!std::isfinite(col[i])) return false;
+        }
     }
     return true;
 }

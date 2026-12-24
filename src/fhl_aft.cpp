@@ -132,7 +132,7 @@ void parse_maxiter(SEXP maxiter_s, const char *fn_name, int &maxiter_out, int &m
             mord = INTEGER(maxiter_s)[1];
         } else {
             const double mv = REAL(maxiter_s)[1];
-            mord = (!std::isfinite(mv)) ? NA_INTEGER : static_cast<int>(mv);
+            mord = (mv == 0.0) ? 0 : ((mv == 1.0) ? 1 : NA_INTEGER);
         }
         if (mord == NA_INTEGER || (mord != 0 && mord != 1)) {
             throw std::invalid_argument(std::string("mord in maxiter[2] must be 0 or 1 in ") + fn_name);
@@ -406,12 +406,19 @@ void validate_dgcmatrix(SEXP s_z, int n_expected, int q_expected, const char *fn
     }
     const int *ip = INTEGER(s_i);
     const double *xp = REAL(s_x);
-    for (int t = 0; t < nnz; ++t) {
-        if (ip[t] == NA_INTEGER || ip[t] < 0 || ip[t] >= n_expected) {
-            throw std::invalid_argument(std::string("dgCMatrix row index out of range in ") + fn_name);
-        }
-        if (!std::isfinite(xp[t])) {
-            throw std::invalid_argument(std::string("Z contains non-finite values in ") + fn_name);
+    for (int c = 0; c < q_expected; ++c) {
+        int prev_row = -1;
+        for (int t = pp[c]; t < pp[c + 1]; ++t) {
+            if (ip[t] == NA_INTEGER || ip[t] < 0 || ip[t] >= n_expected) {
+                throw std::invalid_argument(std::string("dgCMatrix row index out of range in ") + fn_name);
+            }
+            if (ip[t] <= prev_row) {
+                throw std::invalid_argument(std::string("dgCMatrix row indices must be strictly increasing within each column in ") + fn_name);
+            }
+            prev_row = ip[t];
+            if (!std::isfinite(xp[t])) {
+                throw std::invalid_argument(std::string("Z contains non-finite values in ") + fn_name);
+            }
         }
     }
     p_out = pp;
@@ -2004,6 +2011,9 @@ SEXP run_aft_hl01(
         double diff = std::fabs(old_phi - phi);
         for (int a = 0; a < pp; ++a) diff += std::fabs(old_beta[sz(a)] - beta_h0[sz(a)]);
         for (int rc = 0; rc < nrand; ++rc) diff += std::fabs(old_alpha[rc] - alpha[rc]);
+        if (!std::isfinite(diff)) {
+            throw std::runtime_error(std::string(fn) + ": non-finite convergence metric");
+        }
         convergence = diff;
         ++i_count;
     }
@@ -2447,6 +2457,9 @@ SEXP fhl_fit_aft_2re(
         const int qq1 = Rf_asInteger(qq1_s), qq2 = Rf_asInteger(qq2_s);
         if (qq1 == NA_INTEGER || qq2 == NA_INTEGER || qq1 <= 0 || qq2 <= 0) {
             throw std::invalid_argument("Invalid dimensions in fhl_fit_aft_2re");
+        }
+        if (qq1 > std::numeric_limits<int>::max() - qq2) {
+            throw std::overflow_error("Random-effect dimension qq1 + qq2 overflows int in fhl_fit_aft_2re");
         }
 
         int nn = 0, pp = 0, maxiter = 0, mord = 0;
